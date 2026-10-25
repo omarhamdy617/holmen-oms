@@ -220,6 +220,173 @@ function printInvoice(order,users){
   else alert("من فضلك اسمح للمتصفح بفتح نوافذ جديدة (Pop-up)");
 }
 
+// ─── QUOTATION ───────────────────────────────────────────────────────────────
+const DEFAULT_QUOTE_SETTINGS={companyName:"HOLMEN",tagline:"Germany Technology 🇩🇪",details:"",terms:"",validityDays:7,signatory:"",stamp:"",showStamp:true};
+function escHtml(t){return String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+function nl2br(t){return escHtml(t).replace(/\n/g,"<br/>");}
+function resizeImageToDataUrl(file,maxSize=360){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onerror=()=>reject(new Error("تعذر قراءة الصورة"));
+    reader.onload=()=>{
+      const img=new Image();
+      img.onerror=()=>reject(new Error("الملف ليس صورة صالحة"));
+      img.onload=()=>{
+        const k=Math.min(1,maxSize/Math.max(img.width,img.height));
+        const c=document.createElement("canvas");
+        c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+        c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+        resolve(c.toDataURL("image/png"));
+      };
+      img.src=reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+function quoteTotals(q){
+  const sub=calcTotal(q.items);
+  const disc=Math.min(sub,parseFloat(q.discount)||0);
+  return {sub,disc,total:sub-disc};
+}
+function printQuote(q,qs,users){
+  const cfg={...DEFAULT_QUOTE_SETTINGS,...(qs||{})};
+  const {sub,disc,total}=quoteTotals(q);
+  const su=(users||[]).find(u=>u.id===q.createdBy);
+  const rows=(q.items||[]).map((item,i)=>{
+    const p=parseFloat(item.price)||0,n=parseInt(item.qty)||1;
+    return `<tr style="background:${i%2===0?"#f8fafc":"#fff"}"><td style="padding:10px 14px;font-size:13px;border-bottom:1px solid #f1f5f9;text-align:center;color:#94a3b8">${i+1}</td><td style="padding:10px 14px;font-size:13px;border-bottom:1px solid #f1f5f9">${escHtml(item.name||"-")}</td><td style="padding:10px 14px;text-align:center;font-size:13px;color:#64748b;border-bottom:1px solid #f1f5f9">${n}</td><td style="padding:10px 14px;text-align:center;font-size:13px;color:#64748b;border-bottom:1px solid #f1f5f9">${p.toLocaleString()} ج.م</td><td style="padding:10px 14px;text-align:left;font-size:13px;font-weight:700;color:#0f2744;border-bottom:1px solid #f1f5f9">${(p*n).toLocaleString()} ج.م</td></tr>`;
+  }).join("");
+  const validUntil=(()=>{
+    const days=parseInt(q.validityDays)||cfg.validityDays||7;
+    const d=new Date(q.createdTs||Date.now());d.setDate(d.getDate()+days);
+    return d.toLocaleDateString("ar-EG");
+  })();
+  const stamp=cfg.showStamp&&cfg.stamp?`<img src="${cfg.stamp}" style="max-width:150px;max-height:150px;object-fit:contain;transform:rotate(-6deg);opacity:.92"/>`:"";
+  const html=`<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="UTF-8"/><title>عرض سعر ${escHtml(q.number)}</title><style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;background:#f8fafc;padding:24px}.page{background:#fff;max-width:760px;margin:0 auto;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.1);overflow:hidden}.hdr{background:#0f2744;padding:24px 28px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px}.logo{font-size:26px;font-weight:800;color:#fff}.logo-sub{font-size:11px;color:#94a3b8;margin-top:2px}.hdr-r{text-align:left;font-size:12px;color:#cbd5e1;line-height:1.8;max-width:55%}.body{padding:28px}.top{display:flex;justify-content:space-between;margin-bottom:20px}.title{font-size:24px;font-weight:700;color:#0f2744}.meta{text-align:left;font-size:12px;color:#64748b;line-height:1.8}.meta b{color:#1e293b}.sec{font-size:10px;font-weight:700;color:#94a3b8;letter-spacing:1px;margin-bottom:8px;margin-top:20px}.info{background:#f8fafc;border-radius:8px;padding:16px;display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}.il{font-size:10px;color:#94a3b8;margin-bottom:2px}.iv{font-size:13px;color:#1e293b;font-weight:500}table{width:100%;border-collapse:collapse}th{background:#0f2744;color:#fff;padding:9px 14px;font-size:11px;text-align:right}th:last-child{text-align:left}.sum{display:flex;justify-content:space-between;padding:8px 16px;font-size:13px;color:#475569;border-top:1px solid #f1f5f9}.tot{background:#f0fdf4;padding:12px 16px;display:flex;justify-content:space-between;border-top:2px solid #0f2744}.tl{font-size:14px;font-weight:700;color:#15803d}.tv{font-size:18px;font-weight:800;color:#15803d}.box{background:#f8fafc;border-radius:8px;padding:14px 16px;font-size:12px;color:#475569;line-height:1.9}.sign{display:flex;justify-content:space-between;align-items:flex-end;margin-top:28px;min-height:130px}.sign .nm{font-size:13px;color:#1e293b;font-weight:600}.sign .sl{font-size:11px;color:#94a3b8;margin-bottom:6px}.ftr{background:#0f2744;padding:14px;text-align:center;color:#94a3b8;font-size:11px}.btn{display:block;margin:16px auto 0;padding:11px 28px;background:#0f2744;color:#fff;border:none;border-radius:8px;font-size:14px;cursor:pointer;font-family:inherit}@media print{body{padding:0;background:#fff}.page{box-shadow:none;max-width:100%}.btn{display:none}}</style></head><body><div class="page"><div class="hdr"><div><div class="logo">${escHtml(cfg.companyName)}</div><div class="logo-sub">${escHtml(cfg.tagline)}</div></div><div class="hdr-r">${nl2br(cfg.details)}</div></div><div class="body"><div class="top"><div><div class="title">عرض سعر</div></div><div class="meta"><div><span>رقم العرض: </span><b>${escHtml(q.number)}</b></div><div><span>التاريخ: </span><b>${escHtml(q.date||"")}</b></div><div><span>صالح حتى: </span><b>${validUntil}</b></div>${su?`<div><span>المسؤول: </span><b>${escHtml(su.name)}</b></div>`:""}</div></div><div class="sec">بيانات العميل</div><div class="info"><div><div class="il">الاسم / الشركة</div><div class="iv">${escHtml(q.customerName||"-")}</div></div><div><div class="il">التليفون</div><div class="iv">${escHtml(q.phone||"-")}</div></div>${q.address?`<div style="grid-column:1/-1"><div class="il">العنوان</div><div class="iv">${escHtml(q.address)}</div></div>`:""}</div><div class="sec">البنود</div><table><thead><tr><th style="text-align:center;width:40px">#</th><th>المنتج</th><th style="text-align:center">الكمية</th><th style="text-align:center">سعر الوحدة</th><th style="text-align:left">الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>${disc>0?`<div class="sum"><span>المجموع</span><span>${sub.toLocaleString()} ج.م</span></div><div class="sum"><span>خصم</span><span>- ${disc.toLocaleString()} ج.م</span></div>`:""}<div class="tot"><div class="tl">الإجمالي النهائي</div><div class="tv">${total.toLocaleString()} ج.م</div></div>${q.notes?`<div class="sec">ملاحظات</div><div class="box">${nl2br(q.notes)}</div>`:""}${cfg.terms?`<div class="sec">الشروط والأحكام</div><div class="box">${nl2br(cfg.terms)}</div>`:""}<div class="sign"><div>${cfg.signatory?`<div class="sl">المسؤول</div><div class="nm">${escHtml(cfg.signatory)}</div>`:""}</div><div style="text-align:center">${stamp}</div></div></div><div class="ftr">${escHtml(cfg.companyName)} — ${escHtml(cfg.tagline)}</div></div><button class="btn" onclick="window.print()">🖨️ طباعة / حفظ PDF</button></body></html>`;
+  const w=window.open("","_blank");
+  if(w){w.document.write(html);w.document.close();}
+  else alert("من فضلك اسمح للمتصفح بفتح نوافذ جديدة (Pop-up)");
+}
+
+function QuotationPage({user,users,quotes,setQuotes,quoteSettings,products,dbSaveSettings,showToast}){
+  const isAdm=hasRole(user,"admin");
+  const blank=()=>({id:"",number:"",customerName:"",phone:"",address:"",items:[{name:"",qty:1,price:""}],discount:"",notes:"",validityDays:quoteSettings.validityDays||7});
+  const [form,setForm]=useState(null);
+  const [search,setSearch]=useState("");
+  const list=(quotes||[]).filter(q=>isAdm||q.createdBy===user.id).filter(q=>{
+    const t=search.trim().toLowerCase();
+    return !t||(q.customerName||"").toLowerCase().includes(t)||(q.phone||"").includes(t)||(q.number||"").toLowerCase().includes(t);
+  });
+  async function persist(next){
+    setQuotes(next);
+    await dbSaveSettings("quotes",next);
+  }
+  function nextNumber(){
+    const nums=(quotes||[]).map(q=>parseInt(String(q.number||"").replace(/\D/g,""))||0);
+    return "QT-"+String((nums.length?Math.max(...nums):0)+1).padStart(4,"0");
+  }
+  function setItem(i,k,v){setForm(f=>({...f,items:f.items.map((it,x)=>x===i?{...it,[k]:v}:it)}));}
+  async function save(){
+    if(!form.customerName.trim()){showToast("اكتب اسم العميل","error");return;}
+    const items=form.items.filter(it=>(it.name||"").trim());
+    if(!items.length){showToast("أضف بند واحد على الأقل","error");return;}
+    const q={...form,items,customerName:form.customerName.trim()};
+    let next;
+    if(q.id){
+      next=quotes.map(x=>x.id===q.id?q:x);
+    }else{
+      q.id="Q"+Date.now();q.number=nextNumber();q.createdBy=user.id;q.createdTs=Date.now();q.date=today();
+      next=[q,...(quotes||[])];
+    }
+    await persist(next);
+    setForm(null);
+    showToast("تم حفظ عرض السعر ✅");
+    printQuote(q,quoteSettings,users);
+  }
+  async function del(q){
+    if(!window.confirm("مسح عرض السعر "+q.number+"؟"))return;
+    await persist(quotes.filter(x=>x.id!==q.id));
+    showToast("تم المسح");
+  }
+  if(form){
+    const t=quoteTotals(form);
+    return(
+      <div style={S.pageWrap}>
+        <div style={S.pageHeader}><h1 style={S.pageTitle}>{form.id?"تعديل عرض السعر "+form.number:"عرض سعر جديد"}</h1></div>
+        <div style={{maxWidth:820}}>
+          <div style={{...S.dashCard,marginBottom:16}}>
+            <div style={S.dashCardTitle}>بيانات العميل</div>
+            <div style={S.formGrid}>
+              <div><div style={S.subLabel}>الاسم / الشركة *</div><input style={S.input} value={form.customerName} onChange={e=>setForm({...form,customerName:e.target.value})}/></div>
+              <div><div style={S.subLabel}>التليفون</div><input style={S.input} value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></div>
+              <div><div style={S.subLabel}>مدة الصلاحية (أيام)</div><input style={S.input} type="number" min="1" value={form.validityDays} onChange={e=>setForm({...form,validityDays:e.target.value})}/></div>
+            </div>
+            <div style={{marginTop:12}}><div style={S.subLabel}>العنوان</div><input style={S.input} value={form.address} onChange={e=>setForm({...form,address:e.target.value})}/></div>
+          </div>
+          <div style={{...S.dashCard,marginBottom:16}}>
+            <div style={S.dashCardTitle}>البنود</div>
+            <datalist id="q-products">{(products||[]).map(p=><option key={p} value={p}/>)}</datalist>
+            {form.items.map((it,i)=>(
+              <div key={i} style={{display:"grid",gridTemplateColumns:"minmax(140px,3fr) 70px 110px 36px",gap:8,marginBottom:8,alignItems:"center"}}>
+                <input style={S.input} list="q-products" placeholder="المنتج" value={it.name} onChange={e=>setItem(i,"name",e.target.value)}/>
+                <input style={S.input} type="number" min="1" placeholder="كمية" value={it.qty} onChange={e=>setItem(i,"qty",e.target.value)}/>
+                <input style={S.input} type="number" min="0" placeholder="السعر" value={it.price} onChange={e=>setItem(i,"price",e.target.value)}/>
+                <button style={{background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:8,height:44,cursor:"pointer"}} onClick={()=>setForm(f=>({...f,items:f.items.length>1?f.items.filter((_,x)=>x!==i):f.items}))}>✕</button>
+              </div>
+            ))}
+            <button style={{background:"#f1f5f9",border:"none",borderRadius:8,padding:"8px 14px",cursor:"pointer",fontFamily:"inherit",fontSize:13}} onClick={()=>setForm(f=>({...f,items:[...f.items,{name:"",qty:1,price:""}]}))}>+ إضافة بند</button>
+            <div style={{display:"flex",gap:12,flexWrap:"wrap",marginTop:14,alignItems:"flex-end"}}>
+              <div style={{width:160}}><div style={S.subLabel}>خصم (ج.م)</div><input style={S.input} type="number" min="0" value={form.discount} onChange={e=>setForm({...form,discount:e.target.value})}/></div>
+              <div style={{background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:8,padding:"10px 14px",fontSize:14,color:"#15803d",fontWeight:700}}>الإجمالي: {t.total.toLocaleString()} ج.م</div>
+            </div>
+          </div>
+          <div style={{...S.dashCard,marginBottom:16}}>
+            <div style={S.dashCardTitle}>ملاحظات (تظهر في العرض)</div>
+            <textarea style={{...S.input,minHeight:80,resize:"vertical"}} value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})}/>
+          </div>
+          <div style={{display:"flex",gap:10}}>
+            <button style={{...S.btn,flex:2}} onClick={save}>💾 حفظ وطباعة</button>
+            <button style={{...S.btn,flex:1,background:"#e2e8f0",color:"#334155"}} onClick={()=>setForm(null)}>إلغاء</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return(
+    <div style={S.pageWrap}>
+      <div style={S.pageHeader}><h1 style={S.pageTitle}>🧾 عروض الأسعار</h1>
+        <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+          <input style={{...S.input,flex:1,minWidth:200}} placeholder="بحث بالاسم / الرقم / التليفون..." value={search} onChange={e=>setSearch(e.target.value)}/>
+          <button style={{...S.btn,width:"auto",padding:"12px 22px"}} onClick={()=>setForm(blank())}>➕ عرض سعر جديد</button>
+        </div>
+      </div>
+      {list.length===0&&<div style={{...S.dashCard,textAlign:"center",color:"#94a3b8"}}>لا توجد عروض أسعار</div>}
+      <div style={{display:"grid",gap:10,maxWidth:900}}>
+        {list.map(q=>{
+          const t=quoteTotals(q);const cr=(users||[]).find(u=>u.id===q.createdBy);
+          return(
+            <div key={q.id} style={S.dashCard}>
+              <div style={{display:"flex",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
+                <div>
+                  <div style={{fontWeight:700,color:"#0f2744"}}>{q.number} — {q.customerName}</div>
+                  <div style={{fontSize:12,color:"#64748b",marginTop:4}}>{q.date}{q.phone?" • "+q.phone:""}{cr?" • "+cr.name:""} • {q.items.length} بند</div>
+                </div>
+                <div style={{fontWeight:800,color:"#15803d",fontSize:16}}>{t.total.toLocaleString()} ج.م</div>
+              </div>
+              <div style={{display:"flex",gap:8,marginTop:12,flexWrap:"wrap"}}>
+                <button style={{background:"#0f2744",color:"#fff",border:"none",borderRadius:8,padding:"8px 14px",cursor:"pointer",fontFamily:"inherit"}} onClick={()=>printQuote(q,quoteSettings,users)}>🖨️ طباعة / PDF</button>
+                <button style={{background:"#f1f5f9",border:"none",borderRadius:8,padding:"8px 14px",cursor:"pointer",fontFamily:"inherit"}} onClick={()=>setForm({...q,discount:q.discount||"",notes:q.notes||"",address:q.address||"",phone:q.phone||""})}>✏️ تعديل</button>
+                <button style={{background:"#f1f5f9",border:"none",borderRadius:8,padding:"8px 14px",cursor:"pointer",fontFamily:"inherit"}} onClick={()=>setForm({...q,id:"",number:"",createdTs:undefined})}>📄 نسخ</button>
+                {isAdm&&<button style={{background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:8,padding:"8px 14px",cursor:"pointer",fontFamily:"inherit"}} onClick={()=>del(q)}>🗑️ مسح</button>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function App(){
   const [users,setUsers]=useState([]);
   const [shipping,setShipping]=useState([]);
@@ -235,7 +402,8 @@ export default function App(){
   const [toast,setToast]=useState(null);
   const [commSettings,setCommSettings]=useState({type:"percent",value:3});
   const [reminderSettings,setReminderSettings]=useState({pending:24,confirmed:12,shipped:48});
-  const [quoteSettings,setQuoteSettings]=useState({companyName:"",details:"",terms:"",validityDays:7,stamp:""});
+  const [quoteSettings,setQuoteSettings]=useState(DEFAULT_QUOTE_SETTINGS);
+  const [quotes,setQuotes]=useState([]);
   const [alerts,setAlerts]=useState([]);
   const [loading,setLoading]=useState(true);
   const [dbError,setDbError]=useState(null);
@@ -266,8 +434,10 @@ export default function App(){
         const rs=sets.find(x=>x.key==="reminder_settings");
         if(cs)setCommSettings(cs.value);
         if(rs)setReminderSettings(rs.value);
-        const qs=sets.find(x=>x.key==="quote_settings");
-        if(qs)setQuoteSettings(prev=>({...prev,...qs.value}));
+        const qsRow=sets.find(x=>x.key==="quote_settings");
+        const qRow=sets.find(x=>x.key==="quotes");
+        if(qsRow&&qsRow.value)setQuoteSettings({...DEFAULT_QUOTE_SETTINGS,...qsRow.value});
+        if(qRow&&Array.isArray(qRow.value))setQuotes(qRow.value);
         // Verify saved user still exists in DB
         if(currentUser){
           const stillExists=u.find(x=>x.id===currentUser.id&&x.username===currentUser.username);
@@ -431,9 +601,8 @@ export default function App(){
   async function dbSaveSettings(key,value){
     try{
       const r=await sb("settings?key=eq."+key,"PATCH",{value});
-      if(!r.length) await sb("settings","POST",{key,value});
-    }
-    catch(e){ console.error("settings save error",e); throw e; }
+      if(!r||r.length===0) await sb("settings","POST",{key,value});
+    }catch(e){ console.error("settings save error",e); throw e; }
   }
 
   const [sidebarOpen,setSidebarOpen]=useState(false);
@@ -525,13 +694,13 @@ export default function App(){
       <main style={S.main}>
         {page==="orders"    &&<OrdersPage user={liveUser} orders={orders} setOrders={setOrders} showToast={showToast} users={users} shipping={shipping} alerts={alerts} dbUpdateOrder={dbUpdateOrder} setNotifications={setNotifications} notifications={notifications}/>}
         {page==="new-order" &&hasRole(liveUser,"sales")&&<NewOrderPage user={liveUser} orders={orders} setOrders={setOrders} showToast={showToast} setPage={setPage} products={products} commSettings={commSettings} dbAddOrder={dbAddOrder} setNotifications={setNotifications}/>}
-        {page==="quotes"    &&hasRole(liveUser,"sales")&&<QuotePage products={products} quoteSettings={quoteSettings} showToast={showToast}/>}
         {page==="dashboard" &&hasRole(liveUser,"admin")&&<Dashboard orders={orders} users={users} setOrders={setOrders} dbUpdateOrder={dbUpdateOrder} dbDeleteOrder={dbDeleteOrder}/>}
         {page==="users"     &&hasRole(liveUser,"admin")&&<UsersPage users={users} setUsers={setUsers} currentUser={liveUser} showToast={showToast} dbAddUser={dbAddUser} dbUpdateUser={dbUpdateUser} dbDeleteUser={dbDeleteUser}/>}
         {page==="customers" &&<CustomersPage orders={orders} users={users} setPage={setPage}/> }
         {page==="performance"&&hasRole(liveUser,"admin")&&<PerformancePage orders={orders} users={users}/> }
         {page==="analytics"   &&hasRole(liveUser,"admin")&&<AnalyticsPage orders={orders}/> }
-        {page==="settings"  &&hasRole(liveUser,"admin")&&<SettingsPage shipping={shipping} setShipping={setShipping} products={products} setProducts={setProducts} commSettings={commSettings} setCommSettings={setCommSettings} reminderSettings={reminderSettings} setReminderSettings={setReminderSettings} quoteSettings={quoteSettings} setQuoteSettings={setQuoteSettings} showToast={showToast} dbAddShipping={dbAddShipping} dbDeleteShipping={dbDeleteShipping} dbAddProduct={dbAddProduct} dbDeleteProduct={dbDeleteProduct} dbSaveSettings={dbSaveSettings}/>}
+        {page==="quotes"    &&hasRole(liveUser,"sales")&&<QuotationPage user={liveUser} users={users} quotes={quotes} setQuotes={setQuotes} quoteSettings={quoteSettings} products={products} dbSaveSettings={dbSaveSettings} showToast={showToast}/>}
+        {page==="settings"  &&hasRole(liveUser,"admin")&&<SettingsPage quoteSettings={quoteSettings} setQuoteSettings={setQuoteSettings} shipping={shipping} setShipping={setShipping} products={products} setProducts={setProducts} commSettings={commSettings} setCommSettings={setCommSettings} reminderSettings={reminderSettings} setReminderSettings={setReminderSettings} showToast={showToast} dbAddShipping={dbAddShipping} dbDeleteShipping={dbDeleteShipping} dbAddProduct={dbAddProduct} dbDeleteProduct={dbDeleteProduct} dbSaveSettings={dbSaveSettings}/>}
       </main>
       {toast&&<div style={{...S.toast,background:toast.type==="success"?"#10b981":"#ef4444"}}>{toast.msg}</div>}
     </div>
@@ -559,10 +728,10 @@ function Sidebar({user,page,setPage,onLogout,alerts=[],isOpen,onClose,onBell,unr
   const nav=[
     {id:"orders",    label:"الطلبات",          icon:"📋",check:"any",alertCount:true},
     {id:"new-order", label:"طلب جديد",         icon:"➕",check:"sales"},
-    {id:"quotes",    label:"عروض الأسعار",     icon:"🧾",check:"sales"},
     {id:"dashboard", label:"لوحة التحكم",      icon:"📊",check:"admin"},
     {id:"users",     label:"المستخدمين",        icon:"👥",check:"admin"},
     {id:"customers", label:"العملاء",            icon:"👥",check:"any"},
+    {id:"quotes",    label:"عروض الأسعار",      icon:"🧾",check:"sales"},
     {id:"performance",label:"أداء الفريق",      icon:"🏆",check:"admin"},
     {id:"analytics",   label:"تحليلات",            icon:"📈",check:"admin"},
     {id:"settings",  label:"الإعدادات",         icon:"⚙️",check:"admin"},
@@ -606,157 +775,19 @@ function Sidebar({user,page,setPage,onLogout,alerts=[],isOpen,onClose,onBell,unr
 }
 
 
-function escHtml(v){return String(v==null?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
-
-function resizeImageToDataUrl(file,maxSize=320){
-  return new Promise((resolve,reject)=>{
-    const reader=new FileReader();
-    reader.onerror=()=>reject(new Error("تعذر قراءة الصورة"));
-    reader.onload=()=>{
-      const img=new Image();
-      img.onerror=()=>reject(new Error("الملف مش صورة صالحة"));
-      img.onload=()=>{
-        const k=Math.min(1,maxSize/Math.max(img.width,img.height));
-        const c=document.createElement("canvas");
-        c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
-        c.getContext("2d").drawImage(img,0,0,c.width,c.height);
-        resolve(c.toDataURL("image/png"));
-      };
-      img.src=reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function QuoteSettingsCard({quoteSettings,setQuoteSettings,dbSaveSettings,showToast}){
-  const [form,setForm]=useState(quoteSettings);
-  const [saving,setSaving]=useState(false);
-  useEffect(()=>{setForm(quoteSettings);},[quoteSettings]);
-  const upd=(k,v)=>setForm(p=>({...p,[k]:v}));
-  async function pickStamp(e){
+function SettingsPage({quoteSettings,setQuoteSettings,shipping,setShipping,products,setProducts,commSettings,setCommSettings,reminderSettings,setReminderSettings,showToast,dbAddShipping,dbDeleteShipping,dbAddProduct,dbDeleteProduct,dbSaveSettings}){
+  const [qf,setQf]=useState({...DEFAULT_QUOTE_SETTINGS,...(quoteSettings||{})});
+  async function uploadStamp(e){
     const f=e.target.files&&e.target.files[0];
-    e.target.value="";
     if(!f)return;
-    try{upd("stamp",await resizeImageToDataUrl(f));}catch(err){showToast(err.message,"error");}
+    try{const d=await resizeImageToDataUrl(f);setQf(p=>({...p,stamp:d}));}
+    catch(err){showToast(err.message,"error");}
   }
-  async function save(){
-    setSaving(true);
-    try{
-      await dbSaveSettings("quote_settings",form);
-      setQuoteSettings(form);
-      showToast("تم حفظ بيانات عرض السعر ✅");
-    }catch(e){showToast("خطأ في الحفظ","error");}
-    setSaving(false);
+  async function saveQuoteSettings(){
+    const v={...qf,validityDays:parseInt(qf.validityDays)||7};
+    try{await dbSaveSettings("quote_settings",v);setQuoteSettings(v);showToast("تم حفظ إعدادات عرض السعر ✅");}
+    catch(err){showToast("خطأ في الحفظ","error");}
   }
-  return(
-    <div style={{...S.dashCard,marginBottom:16}}>
-      <div style={S.dashCardTitle}>🧾 بيانات عرض السعر والختم</div>
-      <div style={{fontSize:12,color:"#64748b",marginBottom:12}}>البيانات دي بتظهر في أعلى وأسفل كل عرض سعر بيتطبع</div>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))",gap:12}}>
-        <div>
-          <div style={S.subLabel}>اسم الشركة</div>
-          <input style={S.input} value={form.companyName||""} onChange={e=>upd("companyName",e.target.value)} placeholder="مثال: هولمن للمضخات"/>
-          <div style={{...S.subLabel,marginTop:12}}>بيانات الشركة (عنوان، تليفونات، سجل تجاري، بطاقة ضريبية...)</div>
-          <textarea style={{...S.input,minHeight:100,resize:"vertical"}} value={form.details||""} onChange={e=>upd("details",e.target.value)} placeholder={"كل سطر هيظهر في سطر مستقل\nالعنوان: ...\nتليفون: ...\nسجل تجاري: ..."}/>
-          <div style={{...S.subLabel,marginTop:12}}>مدة صلاحية العرض (أيام)</div>
-          <input style={S.input} type="number" min="1" value={form.validityDays||7} onChange={e=>upd("validityDays",parseInt(e.target.value)||7)}/>
-        </div>
-        <div>
-          <div style={S.subLabel}>الشروط والأحكام (تظهر أسفل العرض)</div>
-          <textarea style={{...S.input,minHeight:100,resize:"vertical"}} value={form.terms||""} onChange={e=>upd("terms",e.target.value)} placeholder={"الأسعار شاملة/غير شاملة الضريبة\nشروط الدفع\nمدة التسليم\nالضمان"}/>
-          <div style={{...S.subLabel,marginTop:12}}>صورة الختم</div>
-          <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
-            <div style={{width:110,height:110,border:"1px dashed #cbd5e1",borderRadius:8,display:"flex",alignItems:"center",justifyContent:"center",background:"#f8fafc",overflow:"hidden"}}>
-              {form.stamp?<img src={form.stamp} alt="الختم" style={{maxWidth:"100%",maxHeight:"100%"}}/>:<span style={{fontSize:11,color:"#94a3b8"}}>لا يوجد ختم</span>}
-            </div>
-            <div style={{display:"flex",flexDirection:"column",gap:6}}>
-              <label style={{...S.iconBtn,textAlign:"center"}}>
-                📤 {form.stamp?"تغيير الختم":"رفع الختم"}
-                <input type="file" accept="image/*" onChange={pickStamp} style={{display:"none"}}/>
-              </label>
-              {form.stamp&&<button style={{...S.iconBtn,color:"#ef4444",borderColor:"#fecaca"}} onClick={()=>upd("stamp","")}>🗑️ حذف الختم</button>}
-              <div style={{fontSize:11,color:"#94a3b8",maxWidth:160}}>الأفضل PNG بخلفية شفافة</div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <button style={{...S.btn,width:"auto",padding:"10px 24px",marginTop:16}} disabled={saving} onClick={save}>{saving?"جاري الحفظ...":"💾 حفظ"}</button>
-    </div>
-  );
-}
-
-function QuotePage({products,quoteSettings,showToast}){
-  const emptyItem=()=>({name:"",qty:1,price:""});
-  const [customer,setCustomer]=useState({name:"",phone:"",address:""});
-  const [items,setItems]=useState([emptyItem()]);
-  const [discount,setDiscount]=useState("");
-  const [notes,setNotes]=useState("");
-  const [validity,setValidity]=useState(quoteSettings.validityDays||7);
-  useEffect(()=>{setValidity(quoteSettings.validityDays||7);},[quoteSettings.validityDays]);
-  const setItem=(i,k,v)=>setItems(p=>p.map((it,x)=>x===i?{...it,[k]:v}:it));
-  const subtotal=calcTotal(items);
-  const disc=Math.min(parseFloat(discount)||0,subtotal);
-  const total=subtotal-disc;
-
-  function printQuote(){
-    const valid=items.filter(i=>i.name.trim());
-    if(!customer.name.trim()){showToast("اكتب اسم العميل","error");return;}
-    if(valid.length===0){showToast("أضف منتج واحد على الأقل","error");return;}
-    const qs=quoteSettings;
-    const qNo="QT-"+Date.now().toString().slice(-6);
-    const d=new Date();
-    const until=new Date(d.getTime()+(parseInt(validity)||7)*86400000);
-    const fmt=x=>x.toLocaleDateString("ar-EG");
-    const lines=t=>escHtml(t).split("\n").filter(l=>l.trim()).map(l=>`<div>${l}</div>`).join("");
-    const rows=valid.map((it,i)=>{const q=parseInt(it.qty)||1,pr=parseFloat(it.price)||0;return `<tr><td>${i+1}</td><td>${escHtml(it.name)}</td><td style="text-align:center">${q}</td><td style="text-align:center">${pr.toLocaleString()}</td><td style="text-align:left">${(q*pr).toLocaleString()}</td></tr>`;}).join("");
-    const html=`<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="UTF-8"/><title>عرض سعر ${qNo}</title><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet"><style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:'Cairo','Segoe UI',Tahoma,Arial,sans-serif;background:#f8fafc;padding:24px;color:#1e293b}.page{background:#fff;max-width:760px;margin:0 auto;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.1);overflow:hidden}.hdr{background:#0f2744;padding:22px 28px;color:#fff}.co{font-size:24px;font-weight:800}.det{font-size:12px;color:#cbd5e1;margin-top:6px;line-height:1.8}.body{padding:28px}.top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px}.title{font-size:24px;font-weight:800;color:#0f2744}.meta{text-align:left;font-size:12px;color:#64748b;line-height:1.9}.meta b{color:#1e293b}.sec{font-size:11px;font-weight:700;color:#94a3b8;margin:18px 0 8px}.info{background:#f8fafc;border-radius:8px;padding:14px 16px;display:grid;grid-template-columns:1fr 1fr;gap:10px}.il{font-size:10px;color:#94a3b8}.iv{font-size:13px;font-weight:600}table{width:100%;border-collapse:collapse}th{background:#0f2744;color:#fff;padding:9px 12px;font-size:12px;text-align:right}th:last-child{text-align:left}td{padding:9px 12px;font-size:13px;border-bottom:1px solid #e2e8f0}.sum{margin-top:12px;margin-right:auto;width:280px;font-size:13px}.sum div{display:flex;justify-content:space-between;padding:6px 12px}.sum .t{background:#f0fdf4;border-top:2px solid #0f2744;font-size:16px;font-weight:800;color:#15803d}.terms{font-size:12px;color:#475569;line-height:1.9;margin-top:6px}.stampWrap{display:flex;justify-content:flex-start;margin-top:28px}.stampBox{text-align:center;font-size:11px;color:#94a3b8}.stampBox img{max-width:150px;max-height:150px;display:block;margin:0 auto 4px}.btn{display:block;margin:16px auto 0;padding:11px 28px;background:#0f2744;color:#fff;border:none;border-radius:8px;font-size:14px;cursor:pointer;font-family:inherit}@media print{body{padding:0;background:#fff}.page{box-shadow:none;max-width:100%;border-radius:0}.btn{display:none}.hdr,th,.sum .t{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body><div class="page"><div class="hdr"><div class="co">${escHtml(qs.companyName||"Holmen")}</div><div class="det">${lines(qs.details)}</div></div><div class="body"><div class="top"><div class="title">عرض سعر</div><div class="meta"><div>رقم العرض: <b>${qNo}</b></div><div>التاريخ: <b>${fmt(d)}</b></div><div>صالح حتى: <b>${fmt(until)}</b></div></div></div><div class="sec">بيانات العميل</div><div class="info"><div><div class="il">الاسم</div><div class="iv">${escHtml(customer.name)}</div></div><div><div class="il">التليفون</div><div class="iv">${escHtml(customer.phone)||"-"}</div></div>${customer.address.trim()?`<div style="grid-column:1/-1"><div class="il">العنوان</div><div class="iv">${escHtml(customer.address)}</div></div>`:""}</div><div class="sec">البنود</div><table><thead><tr><th>#</th><th>المنتج</th><th style="text-align:center">الكمية</th><th style="text-align:center">سعر الوحدة</th><th style="text-align:left">الإجمالي</th></tr></thead><tbody>${rows}</tbody></table><div class="sum"><div><span>الإجمالي الفرعي</span><span>${subtotal.toLocaleString()} ج.م</span></div>${disc>0?`<div><span>الخصم</span><span>- ${disc.toLocaleString()} ج.م</span></div>`:""}<div class="t"><span>الإجمالي</span><span>${total.toLocaleString()} ج.م</span></div></div>${notes.trim()?`<div class="sec">ملاحظات</div><div class="terms">${lines(notes)}</div>`:""}${(qs.terms||"").trim()?`<div class="sec">الشروط والأحكام</div><div class="terms">${lines(qs.terms)}</div>`:""}${qs.stamp?`<div class="stampWrap"><div class="stampBox"><img src="${qs.stamp}" alt=""/>الختم</div></div>`:""}</div></div><button class="btn" onclick="window.print()">🖨️ طباعة / حفظ PDF</button></body></html>`;
-    const w=window.open("","_blank");
-    if(!w){showToast("المتصفح منع النافذة — اسمح بالـ popups","error");return;}
-    w.document.write(html);w.document.close();
-  }
-
-  const lbl=S.subLabel;
-  return(
-    <div style={S.pageWrap}>
-      <div style={S.pageHeader}><h1 style={S.pageTitle}>🧾 عرض سعر</h1></div>
-      {!quoteSettings.companyName&&!quoteSettings.details&&<div style={{background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8,padding:"10px 14px",fontSize:12,color:"#92400e",marginBottom:12}}>⚠️ بيانات الشركة والختم لسه متضافتش — الأدمن يضيفها من الإعدادات.</div>}
-      <div style={{maxWidth:900}}>
-        <div style={{...S.dashCard,marginBottom:16}}>
-          <div style={S.dashCardTitle}>بيانات العميل</div>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:12}}>
-            <div><div style={lbl}>الاسم *</div><input style={S.input} value={customer.name} onChange={e=>setCustomer(p=>({...p,name:e.target.value}))}/></div>
-            <div><div style={lbl}>التليفون</div><input style={S.input} value={customer.phone} onChange={e=>setCustomer(p=>({...p,phone:e.target.value}))}/></div>
-            <div style={{gridColumn:"1/-1"}}><div style={lbl}>العنوان</div><input style={S.input} value={customer.address} onChange={e=>setCustomer(p=>({...p,address:e.target.value}))}/></div>
-          </div>
-        </div>
-        <div style={{...S.dashCard,marginBottom:16}}>
-          <div style={S.dashCardTitle}>البنود</div>
-          <datalist id="quote-products">{products.map(p=><option key={p} value={p}/>)}</datalist>
-          {items.map((it,i)=>(
-            <div key={i} style={{display:"flex",gap:8,marginBottom:8,flexWrap:"wrap",alignItems:"center"}}>
-              <input style={{...S.input,flex:"2 1 200px"}} list="quote-products" placeholder="المنتج" value={it.name} onChange={e=>setItem(i,"name",e.target.value)}/>
-              <input style={{...S.input,flex:"0 0 80px"}} type="number" min="1" placeholder="الكمية" value={it.qty} onChange={e=>setItem(i,"qty",e.target.value)}/>
-              <input style={{...S.input,flex:"0 0 120px"}} type="number" min="0" placeholder="سعر الوحدة" value={it.price} onChange={e=>setItem(i,"price",e.target.value)}/>
-              <button style={{...S.iconBtn,color:"#ef4444",borderColor:"#fecaca"}} disabled={items.length===1} onClick={()=>setItems(p=>p.filter((_,x)=>x!==i))}>🗑️</button>
-            </div>
-          ))}
-          <button style={S.iconBtn} onClick={()=>setItems(p=>[...p,emptyItem()])}>+ إضافة بند</button>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:12,marginTop:16}}>
-            <div><div style={lbl}>الخصم (ج.م)</div><input style={S.input} type="number" min="0" value={discount} onChange={e=>setDiscount(e.target.value)}/></div>
-            <div><div style={lbl}>صلاحية العرض (أيام)</div><input style={S.input} type="number" min="1" value={validity} onChange={e=>setValidity(e.target.value)}/></div>
-          </div>
-          <div style={{marginTop:12}}><div style={lbl}>ملاحظات (اختياري)</div><textarea style={{...S.input,minHeight:70,resize:"vertical"}} value={notes} onChange={e=>setNotes(e.target.value)}/></div>
-          <div style={{background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:8,padding:"10px 14px",fontSize:14,color:"#15803d",marginTop:14,fontWeight:700}}>
-            الإجمالي: {total.toLocaleString()} ج.م{disc>0&&<span style={{fontWeight:400,fontSize:12}}> (بعد خصم {disc.toLocaleString()})</span>}
-          </div>
-        </div>
-        <button style={{...S.btn,width:"auto",padding:"12px 28px"}} onClick={printQuote}>🖨️ معاينة وطباعة / PDF</button>
-      </div>
-    </div>
-  );
-}
-
-function SettingsPage({shipping,setShipping,products,setProducts,commSettings,setCommSettings,reminderSettings,setReminderSettings,quoteSettings,setQuoteSettings,showToast,dbAddShipping,dbDeleteShipping,dbAddProduct,dbDeleteProduct,dbSaveSettings}){
   const [shForm,setShForm]=useState({name:"",type:"company",phone:""});
   const [shErr,setShErr]=useState("");
   const [pForm,setPForm]=useState("");
@@ -815,7 +846,36 @@ function SettingsPage({shipping,setShipping,products,setProducts,commSettings,se
             </div>
           </div>
         </div>
-        <QuoteSettingsCard quoteSettings={quoteSettings} setQuoteSettings={setQuoteSettings} dbSaveSettings={dbSaveSettings} showToast={showToast}/>
+        <div style={{...S.dashCard,marginBottom:16}}>
+          <div style={S.dashCardTitle}>🧾 إعدادات عرض السعر</div>
+          <div style={{fontSize:12,color:"#64748b",marginBottom:12}}>البيانات دي بتظهر في أعلى كل عرض سعر، والختم بيظهر في آخره</div>
+          <div style={S.formGrid}>
+            <div><div style={S.subLabel}>اسم الشركة</div><input style={S.input} value={qf.companyName} onChange={e=>setQf({...qf,companyName:e.target.value})}/></div>
+            <div><div style={S.subLabel}>السطر الفرعي</div><input style={S.input} value={qf.tagline} onChange={e=>setQf({...qf,tagline:e.target.value})}/></div>
+            <div><div style={S.subLabel}>صلاحية العرض الافتراضية (أيام)</div><input style={S.input} type="number" min="1" value={qf.validityDays} onChange={e=>setQf({...qf,validityDays:e.target.value})}/></div>
+            <div><div style={S.subLabel}>اسم المسؤول (التوقيع)</div><input style={S.input} value={qf.signatory} onChange={e=>setQf({...qf,signatory:e.target.value})}/></div>
+          </div>
+          <div style={{marginTop:12}}>
+            <div style={S.subLabel}>بيانات الشركة (عنوان، تليفونات، سجل تجاري، ضريبي...) — كل سطر في سطر</div>
+            <textarea style={{...S.input,minHeight:100,resize:"vertical"}} value={qf.details} onChange={e=>setQf({...qf,details:e.target.value})}/>
+          </div>
+          <div style={{marginTop:12}}>
+            <div style={S.subLabel}>الشروط والأحكام (تظهر أسفل العرض)</div>
+            <textarea style={{...S.input,minHeight:100,resize:"vertical"}} value={qf.terms} onChange={e=>setQf({...qf,terms:e.target.value})}/>
+          </div>
+          <div style={{marginTop:12}}>
+            <div style={S.subLabel}>صورة الختم (يفضل PNG بخلفية شفافة)</div>
+            <div style={{display:"flex",alignItems:"center",gap:14,flexWrap:"wrap"}}>
+              {qf.stamp?<img src={qf.stamp} alt="stamp" style={{width:90,height:90,objectFit:"contain",border:"1px dashed #cbd5e1",borderRadius:8,background:"#f8fafc"}}/>:<div style={{width:90,height:90,border:"1px dashed #cbd5e1",borderRadius:8,display:"flex",alignItems:"center",justifyContent:"center",color:"#94a3b8",fontSize:11}}>لا يوجد ختم</div>}
+              <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                <input type="file" accept="image/*" onChange={uploadStamp}/>
+                {qf.stamp&&<button style={{background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:8,padding:"6px 12px",cursor:"pointer",fontFamily:"inherit",width:"fit-content"}} onClick={()=>setQf({...qf,stamp:""})}>مسح الختم</button>}
+                <label style={{fontSize:13,display:"flex",gap:6,alignItems:"center"}}><input type="checkbox" checked={qf.showStamp!==false} onChange={e=>setQf({...qf,showStamp:e.target.checked})}/> إظهار الختم في العرض</label>
+              </div>
+            </div>
+          </div>
+          <button style={{...S.btn,marginTop:16,width:"auto",padding:"12px 28px"}} onClick={saveQuoteSettings}>💾 حفظ إعدادات عرض السعر</button>
+        </div>
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(300px,1fr))",gap:16}}>
           <div style={S.dashCard}>
             <div style={S.dashCardTitle}>📦 إدارة المنتجات</div>
