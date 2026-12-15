@@ -132,6 +132,7 @@ function dbToOrder(row, usersArr){
     shippingCost: parseFloat(row.shipping_cost)||0,
     returnFee: parseFloat(row.return_fee)||0,
     closedTs: parseInt(row.closed_ts)||0,
+    warehouseId: row.warehouse_id||1,
   };
 }
 
@@ -174,6 +175,7 @@ function orderToDb(order){
     shipping_cost: order.shippingCost||0,
     return_fee: order.returnFee||0,
     closed_ts: order.closedTs||0,
+    warehouse_id: order.warehouseId||1,
   };
 }
 
@@ -436,6 +438,15 @@ export default function App(){
   const [users,setUsers]=useState([]);
   const [shipping,setShipping]=useState([]);
   const [financeCompanies,setFinanceCompanies]=useState([]);
+  const [warehouses,setWarehouses]=useState([]);
+  const [stockBal,setStockBal]=useState([]);
+  const [stockMins,setStockMins]=useState([]);
+  async function refreshStock(){
+    try{
+      const [w,b,m]=await Promise.all([sb("warehouses?select=*&order=id"),sb("stock_balance?select=*"),sb("stock_min?select=*")]);
+      setWarehouses(w);setStockBal(b);setStockMins(m);
+    }catch(e){}
+  }
   const [products,setProducts]=useState([]);
   const [currentUser,setCurrentUser]=useState(()=>{
     try{
@@ -473,6 +484,7 @@ export default function App(){
           sb("finance_companies?select=*&order=id").catch(()=>[]),
         ]);
         setFinanceCompanies(Array.isArray(fcs)?fcs:[]);
+        refreshStock();
         const loadedUsers = u.length > 0 ? u.map(x=>({...x,roles:x.roles||["sales"]})) : INITIAL_USERS;
         setUsers(loadedUsers);
         setShipping(s.length > 0 ? s : INITIAL_SHIPPING);
@@ -598,7 +610,9 @@ export default function App(){
     try{
       await sb("orders?id=eq."+order.id,"PATCH",orderToDb(order));
       setOrders(p=>p.map(o=>o.id===order.id?order:o));
-    }catch(e){ showToast("خطأ في تحديث الطلب: "+e.message,"error"); }
+      refreshStock();
+      return true;
+    }catch(e){ showToast("خطأ في تحديث الطلب: "+e.message,"error"); return false; }
   }
 
   async function dbAddUser(user){
@@ -719,8 +733,11 @@ export default function App(){
     try{localStorage.setItem("holmen_user",JSON.stringify(u));}catch{}
   }}/>;
   const liveUser=users.find(u=>u.id===currentUser.id)||currentUser;
+  const stockReserved={};
+  orders.forEach(o=>{if(o.status==="confirmed")(o.items||[]).forEach(i=>{const n=(i.name||"").trim();if(n)stockReserved[n]=(stockReserved[n]||0)+(parseInt(i.qty)||1);});});
   return(
     <FinanceContext.Provider value={financeCompanies}>
+    <StockContext.Provider value={{warehouses,bal:stockBal,mins:stockMins,reserved:stockReserved,refresh:refreshStock}}>
     <div style={S.app}>
       <Sidebar user={liveUser} page={page} setPage={p=>{setPage(p);setSidebarOpen(false);}} onLogout={()=>{setCurrentUser(null);try{localStorage.removeItem("holmen_user");}catch{}}} alerts={alerts} isOpen={sidebarOpen} onClose={()=>setSidebarOpen(false)} onBell={()=>{setNotifOpen(p=>!p);setNotifications(p=>p.map(n=>({...n,read:true})));}} unreadCount={notifications.filter(n=>!n.read).length}/>
       {/* Notifications Panel */}
@@ -767,10 +784,12 @@ export default function App(){
         {page==="analytics"   &&hasRole(liveUser,"admin")&&<AnalyticsPage orders={orders}/> }
         {page==="quotes"    &&hasRole(liveUser,"sales")&&<QuotationPage user={liveUser} users={users} quotes={quotes} setQuotes={setQuotes} quoteSettings={quoteSettings} products={products} dbSaveSettings={dbSaveSettings} showToast={showToast}/>}
         {page==="settings"  &&hasRole(liveUser,"admin")&&<SettingsPage quoteSettings={quoteSettings} setQuoteSettings={setQuoteSettings} shipping={shipping} setShipping={setShipping} products={products} setProducts={setProducts} commSettings={commSettings} setCommSettings={setCommSettings} reminderSettings={reminderSettings} setReminderSettings={setReminderSettings} showToast={showToast} dbAddShipping={dbAddShipping} dbDeleteShipping={dbDeleteShipping} dbAddFinance={dbAddFinance} dbUpdateFinance={dbUpdateFinance} dbUpdateShipping={dbUpdateShipping} dbAddProduct={dbAddProduct} dbDeleteProduct={dbDeleteProduct} dbSaveSettings={dbSaveSettings}/>}
+        {page==="stock"&&hasRole(liveUser,"shipping")&&<StockPage user={liveUser} products={products} orders={orders} showToast={showToast}/>}
         {page==="settlements"&&hasRole(liveUser,"admin")&&<SettlementsPage orders={orders} shipping={shipping} user={liveUser} users={users} dbUpdateOrder={dbUpdateOrder} showToast={showToast}/>}
       </main>
       {toast&&<div style={{...S.toast,background:toast.type==="success"?"#10b981":"#ef4444"}}>{toast.msg}</div>}
     </div>
+    </StockContext.Provider>
     </FinanceContext.Provider>
   );
 }
@@ -799,6 +818,7 @@ function Sidebar({user,page,setPage,onLogout,alerts=[],isOpen,onClose,onBell,unr
     {id:"dashboard", label:"لوحة التحكم",      icon:"📊",check:"admin"},
     {id:"users",     label:"المستخدمين",        icon:"👥",check:"admin"},
     {id:"customers", label:"العملاء",            icon:"👥",check:"any"},
+    {id:"stock",label:"المخزن",icon:"📦",check:"shipping"},
     {id:"settlements",label:"التسويات",icon:"🏦",check:"admin"},
     {id:"quotes",    label:"عروض الأسعار",      icon:"🧾",check:"sales"},
     {id:"performance",label:"أداء الفريق",      icon:"🏆",check:"admin"},
@@ -1066,6 +1086,166 @@ function SettlementsPage({orders,shipping,user,users,dbUpdateOrder,showToast}){
         {financeCompanies.filter(c=>!financeRows.find(r=>r.name===c.name)).length>0&&<div style={{fontSize:12,color:"#94a3b8",marginTop:8}}>
           لسه ماظهرش حركة: {financeCompanies.filter(c=>!financeRows.find(r=>r.name===c.name)).map(c=><button key={c.id} style={{...S.iconBtn,margin:3,fontSize:11}} onClick={()=>setSel({type:"finance",name:c.name})}>{c.name}</button>)}</div>}
       </>}
+    </div>
+  );
+}
+
+// ─── STOCK (multi-warehouse, append-only ledger) ────────────────────────────
+const StockContext = createContext({warehouses:[],bal:[],mins:[],reserved:{},refresh:()=>{}});
+function balOf(bal,product,wh){ // wh null = all warehouses; returns null if never counted
+  const rows=bal.filter(b=>b.product===product&&(wh==null||b.warehouse_id===wh));
+  return rows.length?rows.reduce((s,b)=>s+(parseFloat(b.qty)||0),0):null;
+}
+
+function StockAvailability({items,warehouseId}){
+  const {warehouses,bal,reserved}=useContext(StockContext);
+  const rows=(items||[]).filter(i=>i.name&&i.name.trim());
+  if(!rows.length)return null;
+  const wname=warehouseId?((warehouses.find(w=>w.id===warehouseId)||{}).name||""):"كل المخازن";
+  return(
+    <div style={{background:"#f8fafc",border:"1px solid #e2e8f0",borderRadius:8,padding:"8px 12px",marginBottom:10,fontSize:12}}>
+      <div style={{color:"#64748b",marginBottom:4}}>المخزون ({wname})</div>
+      {rows.map((it,i)=>{
+        const name=it.name.trim(),q=parseInt(it.qty)||1;
+        const b=balOf(bal,name,warehouseId||null);
+        const res=reserved[name]||0;
+        if(b===null)return <div key={i} style={{color:"#94a3b8"}}>{name}: غير مُجرد (مش هيتخصم)</div>;
+        const short=b<q;
+        return <div key={i} style={{color:short?"#dc2626":"#15803d",fontWeight:short?700:400}}>{name}: متاح {b} • محجوز (مؤكد) {res} • مطلوب {q}{short?" ⚠️ مش كفاية":""}</div>;
+      })}
+    </div>
+  );
+}
+
+function StockPage({user,products,orders,showToast}){
+  const {warehouses,bal,mins,reserved,refresh}=useContext(StockContext);
+  const isAdmin=(user.roles||[]).includes("admin");
+  const [panel,setPanel]=useState(null); // {type:'count'|'transfer'|'history',product}
+  const [counts,setCounts]=useState({});
+  const [tf,setTf]=useState({from:"",to:"",qty:""});
+  const [hist,setHist]=useState([]);
+  const [busy,setBusy]=useState(false);
+  useEffect(()=>{refresh();},[]);
+  const names=[...new Set([...(products||[]),...bal.map(b=>b.product)])].filter(Boolean);
+  const minOf=n=>{const m=mins.find(x=>x.product===n);return m?parseFloat(m.min_qty)||0:0;};
+  const rows=names.map(n=>{
+    const per=warehouses.map(w=>balOf(bal,n,w.id));
+    const tracked=per.some(x=>x!==null);
+    const total=per.reduce((s,x)=>s+(x||0),0);
+    const res=reserved[n]||0;
+    return{n,per,tracked,total,res,avail:total-res,min:minOf(n)};
+  });
+  const low=rows.filter(r=>r.tracked&&r.min>0&&r.avail<=r.min);
+  const untracked=rows.filter(r=>!r.tracked).length;
+
+  async function saveCount(){
+    const p=panel.product,out=[];
+    warehouses.forEach(w=>{
+      const v=counts[w.id];
+      if(v===undefined||v==="")return;
+      const target=parseFloat(v);
+      if(isNaN(target)||target<0)return;
+      const cur=balOf(bal,p,w.id)||0;
+      out.push({product:p,warehouse_id:w.id,qty:target-cur,kind:"count",note:"جرد: الكمية الفعلية "+target+" (كان "+cur+")",created_by:user.name});
+    });
+    if(!out.length){showToast("اكتب الكمية الفعلية في مخزن واحد على الأقل","error");return;}
+    if(!window.confirm("تأكيد الجرد لـ "+p+"؟"))return;
+    setBusy(true);
+    try{await sb("stock_ledger","POST",out);showToast("تم الجرد ✅");setPanel(null);setCounts({});await refresh();}
+    catch(e){showToast("خطأ: "+e.message,"error");}
+    setBusy(false);
+  }
+  async function saveTransfer(){
+    const q=parseFloat(tf.qty),from=parseInt(tf.from),to=parseInt(tf.to);
+    if(!from||!to||from===to||!(q>0)){showToast("اختار مخزنين مختلفين وكمية صحيحة","error");return;}
+    const have=balOf(bal,panel.product,from)||0;
+    if(q>have){showToast("الكمية أكبر من المتاح في المخزن المصدر ("+have+")","error");return;}
+    setBusy(true);
+    try{
+      const note="تحويل من "+(warehouses.find(w=>w.id===from)||{}).name+" إلى "+(warehouses.find(w=>w.id===to)||{}).name;
+      await sb("stock_ledger","POST",[
+        {product:panel.product,warehouse_id:from,qty:-q,kind:"transfer",note,created_by:user.name},
+        {product:panel.product,warehouse_id:to,qty:q,kind:"transfer",note,created_by:user.name}]);
+      showToast("تم التحويل ✅");setPanel(null);setTf({from:"",to:"",qty:""});await refresh();
+    }catch(e){showToast("خطأ: "+e.message,"error");}
+    setBusy(false);
+  }
+  async function openHistory(p){
+    setPanel({type:"history",product:p});setHist([]);
+    try{setHist(await sb("stock_ledger?select=*&product=eq."+encodeURIComponent(p)+"&order=id.desc&limit=100"));}catch(e){showToast("تعذر تحميل الحركات","error");}
+  }
+  async function saveMin(n,val){
+    const v=parseFloat(val)||0;
+    if(v===minOf(n))return;
+    try{
+      const r=await sb("stock_min?product=eq."+encodeURIComponent(n),"PATCH",{min_qty:v});
+      if(!r.length)await sb("stock_min","POST",{product:n,min_qty:v});
+      showToast("تم حفظ الحد الأدنى");await refresh();
+    }catch(e){showToast("خطأ: "+e.message,"error");}
+  }
+  const wn=id=>(warehouses.find(w=>w.id===id)||{}).name||id;
+
+  return(
+    <div style={S.pageWrap}>
+      <div style={S.pageHeader}><h1 style={S.pageTitle}>📦 المخزن</h1>
+        <div style={{fontSize:12,color:"#64748b"}}>الخصم بيحصل لما الأوردر يتحوّل «تم الشحن» من المخزن اللي بتختاره. المحجوز = أوردرات مؤكدة لسه ماتشحنتش. المنتج اللي ماتجردش مش بيتخصم.</div>
+      </div>
+      {low.length>0&&<div style={{...S.dashCard,marginBottom:12,background:"#fef2f2",borderColor:"#fecaca"}}>
+        <b style={{color:"#b91c1c"}}>⚠️ نقص في {low.length} منتج</b>
+        {low.map(r=><div key={r.n} style={{fontSize:13,color:"#b91c1c",marginTop:4}}>{r.n}: متاح {r.avail} (الحد الأدنى {r.min})</div>)}
+      </div>}
+      {untracked>0&&<div style={{fontSize:12,color:"#b45309",marginBottom:10}}>{untracked} منتج لسه ماتجردش — اضغط «جرد» عليه عشان يبدأ يتتبّع.</div>}
+      <div style={{...S.dashCard,overflowX:"auto"}}>
+        <table style={S.table}><thead><tr>
+          <th style={S.th}>المنتج</th>
+          {warehouses.map(w=><th key={w.id} style={S.th}>{w.name}</th>)}
+          <th style={S.th}>الإجمالي</th><th style={S.th}>محجوز</th><th style={S.th}>المتاح</th><th style={S.th}>حد أدنى</th><th style={S.th}></th>
+        </tr></thead><tbody>
+          {rows.map(r=>{const isLow=r.tracked&&r.min>0&&r.avail<=r.min;return(
+            <tr key={r.n} style={{background:isLow?"#fef2f2":undefined}}>
+              <td style={S.td}>{r.n}</td>
+              {r.per.map((x,i)=><td key={i} style={S.td}>{x===null?"—":x}</td>)}
+              <td style={S.td}>{r.tracked?r.total:"—"}</td>
+              <td style={S.td}>{r.res||0}</td>
+              <td style={{...S.td,fontWeight:700,color:r.tracked&&r.avail<0?"#dc2626":"#0f172a"}}>{r.tracked?r.avail:"غير مُجرد"}</td>
+              <td style={S.td}>{isAdmin?<input style={{...S.input,width:64,padding:"3px 6px",fontSize:12}} type="number" min="0" defaultValue={r.min||""} placeholder="0" onBlur={e=>saveMin(r.n,e.target.value)}/>:(r.min||"—")}</td>
+              <td style={S.td}><div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
+                {isAdmin&&<button style={{...S.iconBtn,fontSize:11,padding:"3px 8px"}} onClick={()=>{setCounts({});setPanel({type:"count",product:r.n});}}>جرد</button>}
+                {isAdmin&&r.tracked&&<button style={{...S.iconBtn,fontSize:11,padding:"3px 8px"}} onClick={()=>{setTf({from:"",to:"",qty:""});setPanel({type:"transfer",product:r.n});}}>تحويل</button>}
+                <button style={{...S.iconBtn,fontSize:11,padding:"3px 8px"}} onClick={()=>openHistory(r.n)}>حركات</button>
+              </div></td>
+            </tr>);})}
+        </tbody></table>
+      </div>
+
+      {panel&&<div style={{...S.dashCard,marginTop:14}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div style={S.dashCardTitle}>{panel.type==="count"?"جرد":panel.type==="transfer"?"تحويل بين المخازن":"حركات"} — {panel.product}</div>
+          <button style={{...S.iconBtn,fontSize:12}} onClick={()=>setPanel(null)}>✕</button>
+        </div>
+        {panel.type==="count"&&<>
+          <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>اكتب الكمية الفعلية اللي عدّيتها في كل مخزن (سيب الخانة فاضية لو مش هتجرد المخزن ده). السيستم بيسجّل الفرق.</div>
+          <div style={S.formGrid}>{warehouses.map(w=>(
+            <div key={w.id}><div style={S.subLabel}>{w.name} (دلوقتي: {balOf(bal,panel.product,w.id)===null?"غير مُجرد":balOf(bal,panel.product,w.id)})</div>
+              <input style={S.input} type="number" min="0" value={counts[w.id]??""} onChange={e=>setCounts({...counts,[w.id]:e.target.value})}/></div>))}</div>
+          <button style={{...S.btn,marginTop:10,width:"auto",padding:"10px 20px"}} disabled={busy} onClick={saveCount}>حفظ الجرد</button>
+        </>}
+        {panel.type==="transfer"&&<>
+          <div style={S.formGrid}>
+            <div><div style={S.subLabel}>من</div><select style={S.input} value={tf.from} onChange={e=>setTf({...tf,from:e.target.value})}><option value="">—</option>{warehouses.map(w=><option key={w.id} value={w.id}>{w.name} ({balOf(bal,panel.product,w.id)??0})</option>)}</select></div>
+            <div><div style={S.subLabel}>إلى</div><select style={S.input} value={tf.to} onChange={e=>setTf({...tf,to:e.target.value})}><option value="">—</option>{warehouses.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
+            <div><div style={S.subLabel}>الكمية</div><input style={S.input} type="number" min="1" value={tf.qty} onChange={e=>setTf({...tf,qty:e.target.value})}/></div>
+          </div>
+          <button style={{...S.btn,marginTop:10,width:"auto",padding:"10px 20px"}} disabled={busy} onClick={saveTransfer}>تحويل</button>
+        </>}
+        {panel.type==="history"&&<div style={{maxHeight:320,overflowY:"auto"}}>
+          {hist.length===0&&<div style={{color:"#94a3b8",fontSize:13}}>لا توجد حركات</div>}
+          {hist.map(h=><div key={h.id} style={{display:"flex",justifyContent:"space-between",gap:8,padding:"6px 0",borderBottom:"1px solid #f1f5f9",fontSize:13}}>
+            <div>{wn(h.warehouse_id)} • {h.kind==="count"?"جرد":h.kind==="ship"?"شحن":h.kind==="transfer"?"تحويل":h.kind}
+              <div style={{fontSize:11,color:"#94a3b8"}}>{new Date(h.created_at).toLocaleString("ar-EG")} — {h.created_by}{h.note?" — "+h.note:""}</div></div>
+            <b style={{color:h.qty<0?"#dc2626":"#15803d",direction:"ltr"}}>{h.qty>0?"+":""}{parseFloat(h.qty)}</b></div>)}
+        </div>}
+      </div>}
     </div>
   );
 }
@@ -1515,7 +1695,8 @@ function OrdersPage({user,orders,setOrders,showToast,users,shipping,alerts=[],db
         <div style={S.orderList}>{visible.map(o=><OrderCard key={o.id} order={o} users={users} onSelect={()=>setSelected(o)}/>)}</div>
       )}
       {selected&&<OrderModal order={selected} user={user} users={users} shipping={shipping} onClose={()=>setSelected(null)} dbDeleteOrder={dbDeleteOrder} onUpdate={async u=>{
-  await dbUpdateOrder(u);
+  const ok=await dbUpdateOrder(u);
+  if(ok===false)return;
   setSelected(u);
   showToast("تم تحديث الطلب ✅");
   // Push immediate notification to all
@@ -1567,6 +1748,8 @@ function OrderModal({order,user,users,shipping,onClose,onUpdate,dbDeleteOrder}){
   const [editForm,setEditForm]=useState({customerName:order.customerName,phone:order.phone,address:order.address,notes:order.notes||"",status:order.status,salesId:order.salesId,items:JSON.parse(JSON.stringify(order.items||[])),prepaid:order.prepaid||"",financeCompany:order.financeCompany||"",financeAmount:order.financeAmount||"",shippingCost:order.shippingCost||""});
   const fcAll=useContext(FinanceContext);
   const [shipCostInput,setShipCostInput]=useState("");
+  const stockCtx=useContext(StockContext);
+  const [warehouseId,setWarehouseId]=useState(order.warehouseId||1);
   function setEF(k,v){setEditForm(p=>({...p,[k]:v}));}
 
   function withAudit(updated,action,details=""){
@@ -1672,6 +1855,7 @@ function OrderModal({order,user,users,shipping,onClose,onUpdate,dbDeleteOrder}){
 
             {hasRole(user,"supervisor")&&order.status==="pending"&&(
               <ActionBox title="تأكيد الطلب">
+                <StockAvailability items={order.items} warehouseId={null}/>
                 <button style={S.actionBtn} onClick={()=>auditUpdate({...order,status:"confirmed",confirmedBy:user.id,confirmedAt:today()},"تأكيد الطلب")}>✅ تأكيد الطلب</button>
                 <button style={{...S.waBtn,marginTop:8}} onClick={()=>openWhatsApp(order.phone,buildWAMessage({...order,status:"confirmed"},"confirmed"))}>📲 إرسال إشعار واتساب للعميل</button>
               </ActionBox>
@@ -1689,7 +1873,10 @@ function OrderModal({order,user,users,shipping,onClose,onUpdate,dbDeleteOrder}){
                   {["company","delegate","other"].map(t=>{const items=shipping.filter(s=>s.type===t);if(!items.length)return null;return <optgroup key={t} label={t==="company"?"شركات الشحن":t==="delegate"?"مناديب":"أخرى"}>{items.map(s=><option key={s.id} value={s.name}>{s.name}</option>)}</optgroup>;})}
                 </select>
                 {shippingCompany&&<div style={{fontSize:12,color:"#10b981",marginTop:4}}>✓ اخترت: {shippingCompany}</div>}
-                <button style={{...S.actionBtn,marginTop:8}} onClick={()=>{if(!shippingCompany)return alert("لازم تختار أولاً");auditUpdate({...order,status:"shipped",shippedBy:user.id,shippingCompany,shippedAt:today()},"تسليم للشحن","مع: "+shippingCompany);}}>🚚 تسليم للشحن</button>
+                {stockCtx.warehouses.length>0&&<div style={{marginTop:10}}><div style={S.subLabel}>الشحنة هتطلع من أنهي مخزن؟ *</div>
+                  <select style={S.input} value={warehouseId} onChange={e=>setWarehouseId(parseInt(e.target.value))}>{stockCtx.warehouses.filter(w=>w.active!==false).map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select>
+                  <div style={{marginTop:8}}><StockAvailability items={order.items} warehouseId={warehouseId}/></div></div>}
+                <button style={{...S.actionBtn,marginTop:8}} onClick={()=>{if(!shippingCompany)return alert("لازم تختار أولاً");auditUpdate({...order,status:"shipped",shippedBy:user.id,shippingCompany,shippedAt:today(),warehouseId},"تسليم للشحن","مع: "+shippingCompany+" — من: "+((stockCtx.warehouses.find(w=>w.id===warehouseId)||{}).name||"المخزن"));}}>🚚 تسليم للشحن</button>
                 {shippingCompany&&<button style={{...S.waBtn,marginTop:8}} onClick={()=>{const del=shipping.find(s=>s.name===shippingCompany&&s.type==="delegate");openWhatsApp(order.phone,buildWAMessage({...order,shippingCompany},"shipped",del?.phone||""));}}>📲 إرسال إشعار الشحن للعميل</button>}
               </ActionBox>
             )}
