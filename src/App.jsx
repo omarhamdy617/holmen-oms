@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, createContext, useContext } from "react";
 
 // ─── SUPABASE ────────────────────────────────────────────────────────────────
 const SUPABASE_URL = "https://asyoohmjfwcfzrydxykb.supabase.co";
@@ -125,6 +125,13 @@ function dbToOrder(row, usersArr){
     source: row.source||"phone",
     orderType: row.order_type||"delivery",
     cancelReason: row.cancel_reason||"",
+    prepaid: parseFloat(row.prepaid)||0,
+    financeCompany: row.finance_company||"",
+    financeAmount: parseFloat(row.finance_amount)||0,
+    financeRate: parseFloat(row.finance_rate)||0,
+    shippingCost: parseFloat(row.shipping_cost)||0,
+    returnFee: parseFloat(row.return_fee)||0,
+    closedTs: parseInt(row.closed_ts)||0,
   };
 }
 
@@ -160,6 +167,13 @@ function orderToDb(order){
     source: order.source||"phone",
     order_type: order.orderType||"delivery",
     cancel_reason: order.cancelReason||"",
+    prepaid: order.prepaid||0,
+    finance_company: order.financeCompany||"",
+    finance_amount: order.financeAmount||0,
+    finance_rate: order.financeRate||0,
+    shipping_cost: order.shippingCost||0,
+    return_fee: order.returnFee||0,
+    closed_ts: order.closedTs||0,
   };
 }
 
@@ -421,6 +435,7 @@ function QuotationPage({user,users,quotes,setQuotes,quoteSettings,products,dbSav
 export default function App(){
   const [users,setUsers]=useState([]);
   const [shipping,setShipping]=useState([]);
+  const [financeCompanies,setFinanceCompanies]=useState([]);
   const [products,setProducts]=useState([]);
   const [currentUser,setCurrentUser]=useState(()=>{
     try{
@@ -449,13 +464,15 @@ export default function App(){
     async function loadAll(){
       try{
         setLoading(true);
-        const [u,s,p,o,sets]=await Promise.all([
+        const [u,s,p,o,sets,fcs]=await Promise.all([
           sb("users?select=*&order=id"),
           sb("shipping_options?select=*&order=id"),
           sb("products?select=*&order=id"),
           fetchAllOrders(),
           sb("settings?select=*"),
+          sb("finance_companies?select=*&order=id").catch(()=>[]),
         ]);
+        setFinanceCompanies(Array.isArray(fcs)?fcs:[]);
         const loadedUsers = u.length > 0 ? u.map(x=>({...x,roles:x.roles||["sales"]})) : INITIAL_USERS;
         setUsers(loadedUsers);
         setShipping(s.length > 0 ? s : INITIAL_SHIPPING);
@@ -612,6 +629,19 @@ export default function App(){
     }catch(e){ throw e; }
   }
 
+  async function dbAddFinance(name,pct){
+    const rows=await sb("finance_companies","POST",{name,commission_pct:pct});
+    if(rows[0])setFinanceCompanies(p=>[...p,rows[0]]);
+  }
+  async function dbUpdateFinance(id,patch){
+    const rows=await sb("finance_companies?id=eq."+id,"PATCH",patch);
+    if(rows[0])setFinanceCompanies(p=>p.map(c=>c.id===id?rows[0]:c));
+  }
+  async function dbUpdateShipping(id,patch){
+    const rows=await sb("shipping_options?id=eq."+id,"PATCH",patch);
+    if(rows[0])setShipping(p=>p.map(x=>x.id===id?rows[0]:x));
+  }
+
   async function dbDeleteShipping(id){
     try{
       await sb("shipping_options?id=eq."+id,"DELETE");
@@ -690,6 +720,7 @@ export default function App(){
   }}/>;
   const liveUser=users.find(u=>u.id===currentUser.id)||currentUser;
   return(
+    <FinanceContext.Provider value={financeCompanies}>
     <div style={S.app}>
       <Sidebar user={liveUser} page={page} setPage={p=>{setPage(p);setSidebarOpen(false);}} onLogout={()=>{setCurrentUser(null);try{localStorage.removeItem("holmen_user");}catch{}}} alerts={alerts} isOpen={sidebarOpen} onClose={()=>setSidebarOpen(false)} onBell={()=>{setNotifOpen(p=>!p);setNotifications(p=>p.map(n=>({...n,read:true})));}} unreadCount={notifications.filter(n=>!n.read).length}/>
       {/* Notifications Panel */}
@@ -735,10 +766,12 @@ export default function App(){
         {page==="performance"&&hasRole(liveUser,"admin")&&<PerformancePage orders={orders} users={users}/> }
         {page==="analytics"   &&hasRole(liveUser,"admin")&&<AnalyticsPage orders={orders}/> }
         {page==="quotes"    &&hasRole(liveUser,"sales")&&<QuotationPage user={liveUser} users={users} quotes={quotes} setQuotes={setQuotes} quoteSettings={quoteSettings} products={products} dbSaveSettings={dbSaveSettings} showToast={showToast}/>}
-        {page==="settings"  &&hasRole(liveUser,"admin")&&<SettingsPage quoteSettings={quoteSettings} setQuoteSettings={setQuoteSettings} shipping={shipping} setShipping={setShipping} products={products} setProducts={setProducts} commSettings={commSettings} setCommSettings={setCommSettings} reminderSettings={reminderSettings} setReminderSettings={setReminderSettings} showToast={showToast} dbAddShipping={dbAddShipping} dbDeleteShipping={dbDeleteShipping} dbAddProduct={dbAddProduct} dbDeleteProduct={dbDeleteProduct} dbSaveSettings={dbSaveSettings}/>}
+        {page==="settings"  &&hasRole(liveUser,"admin")&&<SettingsPage quoteSettings={quoteSettings} setQuoteSettings={setQuoteSettings} shipping={shipping} setShipping={setShipping} products={products} setProducts={setProducts} commSettings={commSettings} setCommSettings={setCommSettings} reminderSettings={reminderSettings} setReminderSettings={setReminderSettings} showToast={showToast} dbAddShipping={dbAddShipping} dbDeleteShipping={dbDeleteShipping} dbAddFinance={dbAddFinance} dbUpdateFinance={dbUpdateFinance} dbUpdateShipping={dbUpdateShipping} dbAddProduct={dbAddProduct} dbDeleteProduct={dbDeleteProduct} dbSaveSettings={dbSaveSettings}/>}
+        {page==="settlements"&&hasRole(liveUser,"admin")&&<SettlementsPage orders={orders} shipping={shipping} user={liveUser} users={users} dbUpdateOrder={dbUpdateOrder} showToast={showToast}/>}
       </main>
       {toast&&<div style={{...S.toast,background:toast.type==="success"?"#10b981":"#ef4444"}}>{toast.msg}</div>}
     </div>
+    </FinanceContext.Provider>
   );
 }
 
@@ -766,6 +799,7 @@ function Sidebar({user,page,setPage,onLogout,alerts=[],isOpen,onClose,onBell,unr
     {id:"dashboard", label:"لوحة التحكم",      icon:"📊",check:"admin"},
     {id:"users",     label:"المستخدمين",        icon:"👥",check:"admin"},
     {id:"customers", label:"العملاء",            icon:"👥",check:"any"},
+    {id:"settlements",label:"التسويات",icon:"🏦",check:"admin"},
     {id:"quotes",    label:"عروض الأسعار",      icon:"🧾",check:"sales"},
     {id:"performance",label:"أداء الفريق",      icon:"🏆",check:"admin"},
     {id:"analytics",   label:"تحليلات",            icon:"📈",check:"admin"},
@@ -810,7 +844,233 @@ function Sidebar({user,page,setPage,onLogout,alerts=[],isOpen,onClose,onBell,unr
 }
 
 
-function SettingsPage({quoteSettings,setQuoteSettings,shipping,setShipping,products,setProducts,commSettings,setCommSettings,reminderSettings,setReminderSettings,showToast,dbAddShipping,dbDeleteShipping,dbAddProduct,dbDeleteProduct,dbSaveSettings}){
+// ─── SETTLEMENTS (couriers + installment companies) ─────────────────────────
+const FinanceContext = createContext([]);
+
+function codOf(o){ return Math.max(0,calcTotal(o.items)-(parseFloat(o.prepaid)||0)-(parseFloat(o.financeAmount)||0)); }
+
+function PaymentFields({total,prepaid,setPrepaid,company,setCompany,amount,setAmount}){
+  const companies=useContext(FinanceContext).filter(c=>c.active!==false);
+  const pre=parseFloat(prepaid)||0;
+  const fin=company?(parseFloat(amount)||0):0;
+  const cod=Math.max(0,total-pre-fin);
+  const rate=(companies.find(c=>c.name===company)||{}).commission_pct||0;
+  return(
+    <div style={{borderTop:"1px solid #f1f5f9",paddingTop:16,marginTop:12}}>
+      <div style={{...S.dashCardTitle,marginBottom:12}}>💳 طريقة الدفع</div>
+      <div style={S.formGrid}>
+        <div><div style={S.subLabel}>مدفوع مقدماً (كاشير / إنستاباي...)</div>
+          <input style={S.input} type="number" min="0" value={prepaid} onChange={e=>setPrepaid(e.target.value)} placeholder="0"/></div>
+        <div><div style={S.subLabel}>شركة تقسيط (لو في)</div>
+          <select style={S.input} value={company} onChange={e=>{setCompany(e.target.value);if(!e.target.value)setAmount("");}}>
+            <option value="">— بدون —</option>
+            {companies.map(c=><option key={c.id} value={c.name}>{c.name} ({c.commission_pct}%)</option>)}
+          </select></div>
+        {company&&<div><div style={S.subLabel}>المبلغ اللي هتدفعه الشركة</div>
+          <input style={S.input} type="number" min="0" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0"/></div>}
+      </div>
+      <div style={{marginTop:10,padding:"9px 12px",background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:8,fontSize:13,color:"#15803d"}}>
+        المندوب هيحصّل: <b>{cod.toLocaleString()} ج.م</b>
+        {company&&fin>0&&<span style={{color:"#64748b"}}> — الشركة هتحوّل لك {Math.round(fin*(1-rate/100)).toLocaleString()} ج.م بعد عمولة {rate}%</span>}
+      </div>
+    </div>
+  );
+}
+
+function SettlementsPage({orders,shipping,user,users,dbUpdateOrder,showToast}){
+  const financeCompanies=useContext(FinanceContext);
+  const [tab,setTab]=useState("couriers");
+  const [ledger,setLedger]=useState([]);
+  const [loaded,setLoaded]=useState(false);
+  const [sel,setSel]=useState(null);       // {type,name}
+  const [amount,setAmount]=useState("");
+  const [note,setNote]=useState("");
+  const [kind,setKind]=useState("received");
+  const [busy,setBusy]=useState(false);
+
+  async function loadLedger(){
+    try{ setLedger(await sb("settlement_ledger?select=*&order=id.desc&limit=5000")); }
+    catch(e){ showToast("تعذر تحميل السجل: "+e.message,"error"); }
+    setLoaded(true);
+  }
+  useEffect(()=>{loadLedger();},[]);
+
+  const closed=orders.filter(o=>(o.closedTs||0)>0);
+  const fmt=n=>Math.round(n).toLocaleString();
+  const ledSum=(type,name,k)=>ledger.filter(l=>l.party_type===type&&l.party===name&&l.kind===k).reduce((s,l)=>s+(parseFloat(l.amount)||0),0);
+
+  const courierNames=shipping.filter(s=>s.type!=="other").map(s=>s.name);
+  const courierRows=courierNames.map(name=>{
+    const mine=closed.filter(o=>o.shippingCompany===name);
+    const del=mine.filter(o=>o.status==="delivered");
+    const rej=mine.filter(o=>o.status==="rejected");
+    const cod=del.reduce((s,o)=>s+codOf(o),0);
+    const ship=del.reduce((s,o)=>s+(o.shippingCost||0),0);
+    const ret=rej.reduce((s,o)=>s+(o.returnFee||0),0);
+    const received=ledSum("courier",name,"received");
+    const adj=ledSum("courier",name,"adjustment");
+    return{name,del,rej,cod,ship,ret,received,adj,missingShip:del.filter(o=>!o.shippingCost).length,balance:cod-ship-ret-received+adj};
+  }).filter(r=>r.del.length||r.rej.length||r.received||r.adj);
+
+  const financeRows=financeCompanies.map(c=>{
+    const del=closed.filter(o=>o.status==="delivered"&&o.financeCompany===c.name);
+    const financed=del.reduce((s,o)=>s+(o.financeAmount||0),0);
+    const commission=del.reduce((s,o)=>s+(o.financeAmount||0)*((o.financeRate||0)/100),0);
+    const received=ledSum("finance",c.name,"received");
+    const adj=ledSum("finance",c.name,"adjustment");
+    return{name:c.name,del,financed,commission,net:financed-commission,received,adj,balance:financed-commission-received+adj};
+  }).filter(r=>r.del.length||r.received||r.adj);
+
+  const totalCourier=courierRows.reduce((s,r)=>s+r.balance,0);
+  const totalFinance=financeRows.reduce((s,r)=>s+r.balance,0);
+
+  async function addEntry(){
+    const v=parseFloat(amount);
+    if(!v||(kind==="received"&&v<=0)){showToast("اكتب مبلغ صحيح","error");return;}
+    if(!window.confirm((kind==="received"?"تسجيل استلام ":"تسجيل تسوية ")+fmt(v)+" ج.م من "+sel.name+"؟"))return;
+    setBusy(true);
+    try{
+      await sb("settlement_ledger","POST",{party_type:sel.type,party:sel.name,kind,amount:v,note:note.trim(),created_by:user.name});
+      setAmount("");setNote("");showToast("تم التسجيل ✅");await loadLedger();
+    }catch(e){showToast("خطأ: "+e.message,"error");}
+    setBusy(false);
+  }
+  async function voidEntry(l){
+    if(!window.confirm("إلغاء القيد ده؟ (هيتسجل قيد عكسي ومش هيتمسح)"))return;
+    setBusy(true);
+    try{
+      await sb("settlement_ledger","POST",{party_type:l.party_type,party:l.party,kind:l.kind,amount:-parseFloat(l.amount),note:"إلغاء قيد #"+l.id+(l.note?" — "+l.note:""),created_by:user.name,reversal_of:l.id});
+      showToast("تم الإلغاء");await loadLedger();
+    }catch(e){showToast("خطأ: "+e.message,"error");}
+    setBusy(false);
+  }
+  function saveShipCost(o,val){
+    const v=parseFloat(val)||0;
+    if(v===(o.shippingCost||0))return;
+    dbUpdateOrder({...o,shippingCost:v,lastActionAt:Date.now(),auditLog:[...(o.auditLog||[]),{by:user.name,at:now(),action:"تعديل تكلفة الشحن",details:(o.shippingCost||0)+" ← "+v}]});
+  }
+
+  const cardS={...S.dashCard,marginBottom:12,cursor:"pointer"};
+  const balColor=b=>b>0?"#b45309":b<0?"#1d4ed8":"#15803d";
+
+  // ── statement of one party
+  if(sel){
+    const isC=sel.type==="courier";
+    const row=(isC?courierRows:financeRows).find(r=>r.name===sel.name)||{del:[],rej:[],balance:0,received:0,adj:0};
+    const entries=ledger.filter(l=>l.party_type===sel.type&&l.party===sel.name);
+    const reversed=new Set(entries.filter(l=>l.reversal_of).map(l=>l.reversal_of));
+    return(
+      <div style={S.pageWrap}>
+        <button style={{...S.iconBtn,marginBottom:12}} onClick={()=>setSel(null)}>← رجوع</button>
+        <h1 style={S.pageTitle}>{isC?"🚚":"🏦"} {sel.name}</h1>
+        <div style={{...S.dashCard,marginBottom:14}}>
+          {isC?(<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:10,fontSize:13}}>
+            <div>مطلوب تحصيله<br/><b>{fmt(row.cod)}</b></div><div>تكلفة الشحن<br/><b>− {fmt(row.ship)}</b></div>
+            <div>رسوم المرتجع<br/><b>− {fmt(row.ret)}</b></div><div>استلمت منه<br/><b>− {fmt(row.received)}</b></div>
+            <div>تسويات<br/><b>{fmt(row.adj)}</b></div>
+          </div>):(<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:10,fontSize:13}}>
+            <div>إجمالي التقسيط<br/><b>{fmt(row.financed)}</b></div><div>العمولة<br/><b>− {fmt(row.commission)}</b></div>
+            <div>صافي المستحق<br/><b>{fmt(row.net)}</b></div><div>حوّلوا لي<br/><b>− {fmt(row.received)}</b></div>
+            <div>تسويات<br/><b>{fmt(row.adj)}</b></div>
+          </div>)}
+          <div style={{marginTop:12,fontSize:17,fontWeight:800,color:balColor(row.balance)}}>
+            {isC?(row.balance>=0?"عليه لهولمن: ":"لهولمن عليه فرق: "):"باقي لي عند الشركة: "}{fmt(Math.abs(row.balance))} ج.م{isC&&row.balance<0?" (هولمن مدينة له)":""}
+          </div>
+          {isC&&row.missingShip>0&&<div style={{marginTop:8,fontSize:12,color:"#b45309"}}>⚠️ في {row.missingShip} أوردر متسلّم من غير تكلفة شحن مسجّلة — اكتبها في الجدول تحت.</div>}
+        </div>
+
+        <div style={{...S.dashCard,marginBottom:14}}>
+          <div style={S.dashCardTitle}>{isC?"تسجيل استلام فلوس من المندوب/الشركة":"تسجيل تحويل من الشركة"}</div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            <select style={{...S.input,flex:"0 0 150px"}} value={kind} onChange={e=>setKind(e.target.value)}>
+              <option value="received">{isC?"استلمت فلوس":"حوّلوا لي"}</option>
+              <option value="adjustment">تسوية / رصيد افتتاحي (+ عليهم / − لهم)</option>
+            </select>
+            <input style={{...S.input,flex:"0 0 140px"}} type="number" placeholder="المبلغ" value={amount} onChange={e=>setAmount(e.target.value)}/>
+            <input style={{...S.input,flex:1,minWidth:150}} placeholder="ملاحظة (اختياري)" value={note} onChange={e=>setNote(e.target.value)}/>
+            <button style={{...S.btn,width:"auto",padding:"10px 18px"}} disabled={busy} onClick={addEntry}>تسجيل</button>
+          </div>
+        </div>
+
+        <div style={{...S.dashCard,marginBottom:14}}>
+          <div style={S.dashCardTitle}>سجل الحركات</div>
+          {entries.length===0&&<div style={{color:"#94a3b8",fontSize:13}}>لا توجد حركات</div>}
+          {entries.map(l=>{
+            const isRev=!!l.reversal_of,wasRev=reversed.has(l.id);
+            return(<div key={l.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,padding:"8px 0",borderBottom:"1px solid #f1f5f9",opacity:(isRev||wasRev)?.55:1,fontSize:13}}>
+              <div><b>{l.kind==="received"?(isC?"استلام":"تحويل"):"تسوية"}</b> {fmt(parseFloat(l.amount))} ج.م{wasRev?" (ملغي)":""}
+                <div style={{fontSize:11,color:"#94a3b8"}}>{new Date(l.created_at).toLocaleString("ar-EG")} — {l.created_by}{l.note?" — "+l.note:""}</div></div>
+              {!isRev&&!wasRev&&<button style={{...S.iconBtn,color:"#ef4444",borderColor:"#fecaca",padding:"3px 8px",fontSize:11}} disabled={busy} onClick={()=>voidEntry(l)}>إلغاء</button>}
+            </div>);
+          })}
+        </div>
+
+        <div style={S.dashCard}>
+          <div style={S.dashCardTitle}>الأوردرات ({row.del.length+(row.rej?row.rej.length:0)})</div>
+          <div style={{overflowX:"auto"}}>
+          <table style={S.table}><thead><tr>
+            <th style={S.th}>الأوردر</th><th style={S.th}>العميل</th><th style={S.th}>الحالة</th>
+            {isC?<><th style={S.th}>التحصيل</th><th style={S.th}>الشحن</th><th style={S.th}>رسم المرتجع</th></>:<><th style={S.th}>المبلغ</th><th style={S.th}>العمولة</th></>}
+          </tr></thead><tbody>
+            {[...row.del,...(row.rej||[])].sort((a,b)=>(b.closedTs||0)-(a.closedTs||0)).map(o=>(
+              <tr key={o.id}>
+                <td style={S.td}>{o.id}</td><td style={S.td}>{o.customerName}</td>
+                <td style={S.td}>{o.status==="delivered"?"✅ تم":"↩️ مرتجع"}</td>
+                {isC?<>
+                  <td style={S.td}>{o.status==="delivered"?fmt(codOf(o)):"—"}</td>
+                  <td style={S.td}>{o.status==="delivered"?<input style={{...S.input,width:80,padding:"4px 6px",fontSize:12}} type="number" defaultValue={o.shippingCost||""} placeholder="0" onBlur={e=>saveShipCost(o,e.target.value)}/>:"—"}</td>
+                  <td style={S.td}>{o.status==="rejected"?fmt(o.returnFee||0):"—"}</td>
+                </>:<>
+                  <td style={S.td}>{fmt(o.financeAmount||0)}</td>
+                  <td style={S.td}>{fmt((o.financeAmount||0)*((o.financeRate||0)/100))} ({o.financeRate||0}%)</td>
+                </>}
+              </tr>
+            ))}
+          </tbody></table></div>
+        </div>
+      </div>
+    );
+  }
+
+  return(
+    <div style={S.pageWrap}>
+      <div style={S.pageHeader}><h1 style={S.pageTitle}>🏦 التسويات</h1>
+        <div style={{fontSize:12,color:"#64748b"}}>بتحسب من الأوردرات اللي اتسلّمت أو رجعت بعد تفعيل الميزة بس. الأرصدة القديمة تتسجّل كـ «تسوية / رصيد افتتاحي» جوه كل طرف.</div>
+      </div>
+      <div style={{display:"flex",gap:8,marginBottom:14}}>
+        <button style={{...S.tabBtn,...(tab==="couriers"?S.tabBtnActive:{})}} onClick={()=>setTab("couriers")}>🚚 شركات الشحن والمناديب</button>
+        <button style={{...S.tabBtn,...(tab==="finance"?S.tabBtnActive:{})}} onClick={()=>setTab("finance")}>🏦 شركات التقسيط</button>
+      </div>
+      {!loaded&&<div style={{color:"#94a3b8"}}>جاري التحميل...</div>}
+      {tab==="couriers"&&<>
+        <div style={{...S.dashCard,marginBottom:12,fontWeight:800,color:balColor(totalCourier)}}>إجمالي اللي عند الشحن لهولمن: {fmt(totalCourier)} ج.م</div>
+        {courierRows.length===0&&loaded&&<div style={{...S.dashCard,color:"#94a3b8",textAlign:"center"}}>لسه مفيش أوردرات متسلّمة بعد التفعيل. أو افتح أي مندوب من القائمة بعد أول تسليم.</div>}
+        {courierRows.map(r=>(
+          <div key={r.name} style={cardS} onClick={()=>setSel({type:"courier",name:r.name})}>
+            <div style={{display:"flex",justifyContent:"space-between",gap:8}}>
+              <b>{r.name}</b><b style={{color:balColor(r.balance)}}>{fmt(r.balance)} ج.م</b>
+            </div>
+            <div style={{fontSize:12,color:"#64748b",marginTop:4}}>{r.del.length} متسلّم • {r.rej.length} مرتجع • تحصيل {fmt(r.cod)} − شحن {fmt(r.ship)} − مرتجع {fmt(r.ret)} − استلمت {fmt(r.received)}{r.missingShip>0?" • ⚠️ "+r.missingShip+" من غير تكلفة شحن":""}</div>
+          </div>))}
+        {courierNames.filter(n=>!courierRows.find(r=>r.name===n)).length>0&&<div style={{fontSize:12,color:"#94a3b8",marginTop:8}}>
+          لسه ماظهرش حركة: {courierNames.filter(n=>!courierRows.find(r=>r.name===n)).map(n=><button key={n} style={{...S.iconBtn,margin:3,fontSize:11}} onClick={()=>setSel({type:"courier",name:n})}>{n}</button>)}</div>}
+      </>}
+      {tab==="finance"&&<>
+        <div style={{...S.dashCard,marginBottom:12,fontWeight:800,color:balColor(totalFinance)}}>إجمالي المتبقي لك عند شركات التقسيط: {fmt(totalFinance)} ج.م</div>
+        {financeCompanies.length===0&&<div style={{...S.dashCard,color:"#94a3b8",textAlign:"center"}}>ضيف شركات التقسيط (أمان، فاليو...) من الإعدادات أولاً.</div>}
+        {financeRows.map(r=>(
+          <div key={r.name} style={cardS} onClick={()=>setSel({type:"finance",name:r.name})}>
+            <div style={{display:"flex",justifyContent:"space-between",gap:8}}><b>{r.name}</b><b style={{color:balColor(r.balance)}}>باقي {fmt(r.balance)} ج.م</b></div>
+            <div style={{fontSize:12,color:"#64748b",marginTop:4}}>{r.del.length} أوردر • تقسيط {fmt(r.financed)} − عمولة {fmt(r.commission)} = {fmt(r.net)} • حوّلوا {fmt(r.received)}</div>
+          </div>))}
+        {financeCompanies.filter(c=>!financeRows.find(r=>r.name===c.name)).length>0&&<div style={{fontSize:12,color:"#94a3b8",marginTop:8}}>
+          لسه ماظهرش حركة: {financeCompanies.filter(c=>!financeRows.find(r=>r.name===c.name)).map(c=><button key={c.id} style={{...S.iconBtn,margin:3,fontSize:11}} onClick={()=>setSel({type:"finance",name:c.name})}>{c.name}</button>)}</div>}
+      </>}
+    </div>
+  );
+}
+
+function SettingsPage({quoteSettings,setQuoteSettings,shipping,setShipping,products,setProducts,commSettings,setCommSettings,reminderSettings,setReminderSettings,showToast,dbAddShipping,dbDeleteShipping,dbAddProduct,dbDeleteProduct,dbSaveSettings,dbAddFinance,dbUpdateFinance,dbUpdateShipping}){
   const [qf,setQf]=useState({...DEFAULT_QUOTE_SETTINGS,...(quoteSettings||{})});
   async function uploadStamp(e){
     const f=e.target.files&&e.target.files[0];
@@ -825,6 +1085,14 @@ function SettingsPage({quoteSettings,setQuoteSettings,shipping,setShipping,produ
   }
   const [shForm,setShForm]=useState({name:"",type:"company",phone:""});
   const [shErr,setShErr]=useState("");
+  const financeCompanies=useContext(FinanceContext);
+  const [fcForm,setFcForm]=useState({name:"",pct:""});
+  async function addFc(){
+    const name=fcForm.name.trim();
+    if(!name){showToast("اكتب اسم الشركة","error");return;}
+    if(financeCompanies.some(c=>c.name===name)){showToast("الشركة موجودة","error");return;}
+    try{await dbAddFinance(name,parseFloat(fcForm.pct)||0);setFcForm({name:"",pct:""});showToast("تمت الإضافة ✅");}catch(e){showToast("خطأ: "+e.message,"error");}
+  }
   const [pForm,setPForm]=useState("");
   const [pErr,setPErr]=useState("");
   async function addShipping(){
@@ -845,6 +1113,38 @@ function SettingsPage({quoteSettings,setQuoteSettings,shipping,setShipping,produ
   return(
     <div style={S.pageWrap}>
       <div style={S.pageHeader}><h1 style={S.pageTitle}>الإعدادات</h1></div>
+      <div style={{maxWidth:760}}>
+        <div style={{...S.dashCard,marginBottom:16}}>
+          <div style={S.dashCardTitle}>🏦 شركات التقسيط</div>
+          <div style={{fontSize:12,color:"#64748b",marginBottom:10}}>أمان، فاليو، كونتات، سهولة... أي شركة بتدفع لك بدل العميل. العمولة بتتحسب وتتخزن على كل أوردر وقت تسجيله.</div>
+          <div style={{display:"flex",gap:8,marginBottom:10,flexWrap:"wrap"}}>
+            <input style={{...S.input,flex:1,minWidth:140}} placeholder="اسم الشركة" value={fcForm.name} onChange={e=>setFcForm({...fcForm,name:e.target.value})}/>
+            <input style={{...S.input,flex:"0 0 110px"}} type="number" min="0" step="0.1" placeholder="العمولة %" value={fcForm.pct} onChange={e=>setFcForm({...fcForm,pct:e.target.value})}/>
+            <button style={{...S.btn,width:"auto",padding:"10px 14px"}} onClick={addFc}>+ إضافة</button>
+          </div>
+          {financeCompanies.map(c=>(
+            <div key={c.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,padding:"7px 10px",background:"#f8fafc",borderRadius:7,border:"0.5px solid #e2e8f0",marginBottom:4,opacity:c.active===false?.5:1}}>
+              <span style={{fontSize:13}}>{c.name}{c.active===false?" (موقوفة)":""}</span>
+              <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                <input style={{...S.input,width:80,padding:"4px 6px",fontSize:12}} type="number" min="0" step="0.1" defaultValue={c.commission_pct} onBlur={e=>{const v=parseFloat(e.target.value)||0;if(v!==parseFloat(c.commission_pct))dbUpdateFinance(c.id,{commission_pct:v}).then(()=>showToast("تم حفظ النسبة")).catch(()=>showToast("خطأ","error"));}}/>
+                <span style={{fontSize:12}}>%</span>
+                <button style={{...S.iconBtn,fontSize:11,padding:"3px 8px"}} onClick={()=>dbUpdateFinance(c.id,{active:c.active===false}).catch(()=>showToast("خطأ","error"))}>{c.active===false?"تفعيل":"إيقاف"}</button>
+              </div>
+            </div>))}
+        </div>
+        <div style={{...S.dashCard,marginBottom:16}}>
+          <div style={S.dashCardTitle}>↩️ رسم المرتجع لكل شركة/مندوب</div>
+          <div style={{fontSize:12,color:"#64748b",marginBottom:10}}>بيتسجل تلقائي على الأوردر لما يتحوّل مرتجع، ويتخصم من حساب الشركة/المندوب.</div>
+          {shipping.filter(s=>s.type!=="other").map(s=>(
+            <div key={s.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"7px 10px",background:"#f8fafc",borderRadius:7,border:"0.5px solid #e2e8f0",marginBottom:4}}>
+              <span style={{fontSize:13}}>{s.name}</span>
+              <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                <input style={{...S.input,width:90,padding:"4px 6px",fontSize:12}} type="number" min="0" defaultValue={s.return_fee||0} onBlur={e=>{const v=parseFloat(e.target.value)||0;if(v!==(parseFloat(s.return_fee)||0))dbUpdateShipping(s.id,{return_fee:v}).then(()=>showToast("تم الحفظ")).catch(()=>showToast("خطأ","error"));}}/>
+                <span style={{fontSize:12}}>ج.م</span>
+              </div>
+            </div>))}
+        </div>
+      </div>
       <div style={{maxWidth:900}}>
         <div style={{...S.dashCard,marginBottom:16}}>
           <div style={S.dashCardTitle}>⏰ إعدادات التذكيرات</div>
@@ -1264,7 +1564,9 @@ function OrderModal({order,user,users,shipping,onClose,onUpdate,dbDeleteOrder}){
   const [rejectNote,setRejectNote]=useState(order.rejectNote||"");
   const [showReject,setShowReject]=useState(false);
   const [noteText,setNoteText]=useState("");
-  const [editForm,setEditForm]=useState({customerName:order.customerName,phone:order.phone,address:order.address,notes:order.notes||"",status:order.status,salesId:order.salesId,items:JSON.parse(JSON.stringify(order.items||[]))});
+  const [editForm,setEditForm]=useState({customerName:order.customerName,phone:order.phone,address:order.address,notes:order.notes||"",status:order.status,salesId:order.salesId,items:JSON.parse(JSON.stringify(order.items||[])),prepaid:order.prepaid||"",financeCompany:order.financeCompany||"",financeAmount:order.financeAmount||"",shippingCost:order.shippingCost||""});
+  const fcAll=useContext(FinanceContext);
+  const [shipCostInput,setShipCostInput]=useState("");
   function setEF(k,v){setEditForm(p=>({...p,[k]:v}));}
 
   function withAudit(updated,action,details=""){
@@ -1296,7 +1598,17 @@ function OrderModal({order,user,users,shipping,onClose,onUpdate,dbDeleteOrder}){
       if(String(order[k])!==String(editForm[k]))changes.push(`${FL[k]}: "${ov}" ← "${nv}"`);
     });
     if(JSON.stringify(order.items)!==JSON.stringify(editForm.items))changes.push("المنتجات: تم تعديل قائمة المنتجات");
-    auditUpdate({...order,...editForm,commission},"تعديل إداري",changes.length?changes.join(" | "):"لا تغييرات");
+    const _pre=parseFloat(editForm.prepaid)||0,_fin=editForm.financeCompany?(parseFloat(editForm.financeAmount)||0):0;
+    if(_pre<0||_fin<0||_pre+_fin>total){alert("المدفوع مقدماً + مبلغ التقسيط لازم ما يزيدوش عن إجمالي الأوردر");return;}
+    const finChanged=editForm.financeCompany!==(order.financeCompany||"");
+    const financeRate=editForm.financeCompany?(finChanged?(parseFloat((fcAll.find(c=>c.name===editForm.financeCompany)||{}).commission_pct)||0):(order.financeRate||0)):0;
+    const isClosed=editForm.status==="delivered"||editForm.status==="rejected";
+    const closedTs=isClosed?(order.closedTs||(editForm.status!==order.status?Date.now():0)):0;
+    if(_pre!==(order.prepaid||0))changes.push("المدفوع مقدماً: "+(order.prepaid||0)+" ← "+_pre);
+    if(editForm.financeCompany!==(order.financeCompany||"")||_fin!==(order.financeAmount||0))changes.push("شركة التقسيط: "+(order.financeCompany||"—")+" "+(order.financeAmount||0)+" ← "+(editForm.financeCompany||"—")+" "+_fin);
+    const _ship=parseFloat(editForm.shippingCost)||0;
+    if(_ship!==(order.shippingCost||0))changes.push("تكلفة الشحن: "+(order.shippingCost||0)+" ← "+_ship);
+    auditUpdate({...order,...editForm,prepaid:_pre,financeAmount:_fin,financeRate,shippingCost:_ship,closedTs,commission},"تعديل إداري",changes.length?changes.join(" | "):"لا تغييرات");
   }
 
   const st=STATUS_MAP[order.status];
@@ -1384,8 +1696,9 @@ function OrderModal({order,user,users,shipping,onClose,onUpdate,dbDeleteOrder}){
             {hasRole(user,"shipping")&&order.status==="shipped"&&(
               <ActionBox title="تسجيل نتيجة التسليم">
                 <div style={{background:"#f8fafc",borderRadius:8,padding:"8px 12px",fontSize:12,color:"#64748b",marginBottom:10}}>شُحن مع: <strong>{order.shippingCompany}</strong></div>
+                <div style={{marginBottom:8}}><div style={S.subLabel}>تكلفة الشحن على هولمن (ج.م) — اكتبها لو عارفها</div><input style={S.input} type="number" min="0" value={shipCostInput} onChange={e=>setShipCostInput(e.target.value)} placeholder="0"/></div>
                 <div style={{display:"flex",gap:8,marginBottom:8}}>
-                  <button style={{...S.actionBtn,flex:1}} onClick={()=>auditUpdate({...order,status:"delivered",deliveredAt:today(),commission:order.orderType==="delivery"||!order.orderType?calcComm(calcTotal(order.items),order.commSettings&&order.commSettings.value>0?order.commSettings:commSettings):0},"تسجيل الاستلام")}>✅ تم الاستلام</button>
+                  <button style={{...S.actionBtn,flex:1}} onClick={()=>auditUpdate({...order,status:"delivered",deliveredAt:today(),shippingCost:parseFloat(shipCostInput)||0,closedTs:Date.now(),commission:order.orderType==="delivery"||!order.orderType?calcComm(calcTotal(order.items),order.commSettings&&order.commSettings.value>0?order.commSettings:commSettings):0},"تسجيل الاستلام")}>✅ تم الاستلام</button>
                   <button style={{...S.actionBtn,flex:1,background:"#fee2e2",color:"#ef4444",borderColor:"#fecaca"}} onClick={()=>setShowReject(r=>!r)}>❌ مرتجع</button>
                 </div>
                 {showReject&&(
@@ -1393,7 +1706,7 @@ function OrderModal({order,user,users,shipping,onClose,onUpdate,dbDeleteOrder}){
                     <div style={S.subLabel}>سبب الرفض *</div>
                     <select style={S.input} value={rejectReason} onChange={e=>setRejectReason(e.target.value)}><option value="">اختار السبب</option>{REJECTION_REASONS.map(r=><option key={r} value={r}>{r}</option>)}</select>
                     <input style={{...S.input,marginTop:8}} placeholder="ملاحظة إضافية (اختياري)" value={rejectNote} onChange={e=>setRejectNote(e.target.value)}/>
-                    {rejectReason&&<button style={{...S.actionBtn,background:"#fee2e2",color:"#ef4444",borderColor:"#fecaca",marginTop:8}} onClick={()=>auditUpdate({...order,status:"rejected",rejectReason,rejectNote,rejectedAt:today(),commission:0},"تسجيل مرتجع",rejectReason)}>تأكيد المرتجع</button>}
+                    {rejectReason&&<button style={{...S.actionBtn,background:"#fee2e2",color:"#ef4444",borderColor:"#fecaca",marginTop:8}} onClick={()=>auditUpdate({...order,status:"rejected",rejectReason,rejectNote,rejectedAt:today(),returnFee:parseFloat((shipping.find(x=>x.name===order.shippingCompany)||{}).return_fee)||0,closedTs:Date.now(),commission:0},"تسجيل مرتجع",rejectReason)}>تأكيد المرتجع</button>}
                   </div>
                 )}
               </ActionBox>
@@ -1513,6 +1826,8 @@ function OrderModal({order,user,users,shipping,onClose,onUpdate,dbDeleteOrder}){
                 </Field>
                 <Field label="نقل العمولة إلى"><select style={S.input} value={editForm.salesId} onChange={e=>setEF("salesId",parseInt(e.target.value))}>{salesUsers.map(u=><option key={u.id} value={u.id}>{u.name}{u.id===order.salesId?" (الحالي)":""}</option>)}</select></Field>
                 <Field label="تغيير حالة الأوردر"><select style={S.input} value={editForm.status} onChange={e=>setEF("status",e.target.value)}>{Object.entries(STATUS_MAP).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></Field>
+                <PaymentFields total={calcTotal(editForm.items)} prepaid={editForm.prepaid} setPrepaid={v=>setEF("prepaid",v)} company={editForm.financeCompany} setCompany={v=>setEF("financeCompany",v)} amount={editForm.financeAmount} setAmount={v=>setEF("financeAmount",v)}/>
+                <Field label="تكلفة الشحن (ج.م)"><input style={S.input} type="number" min="0" value={editForm.shippingCost} onChange={e=>setEF("shippingCost",e.target.value)}/></Field>
               </Section>
               <button style={{...S.btn,background:"#f59e0b"}} onClick={saveEdit}>💾 حفظ التعديلات</button>
             </>
@@ -1529,6 +1844,10 @@ function NewOrderPage({user,orders,setOrders,showToast,setPage,products,commSett
   const [governorate,setGovernorate]=useState("");
   const [address,setAddress]=useState("");
   const [notes,setNotes]=useState("");
+  const fcList=useContext(FinanceContext);
+  const [prepaid,setPrepaid]=useState("");
+  const [finCompany,setFinCompany]=useState("");
+  const [finAmount,setFinAmount]=useState("");
   const [orderType,setOrderType]=useState("delivery");
   const [source,setSource]=useState("phone"); // delivery | return | exchange
   const [existingCustomer,setExistingCustomer]=useState(null);
@@ -1564,8 +1883,12 @@ function NewOrderPage({user,orders,setOrders,showToast,setPage,products,commSett
     if(!address.trim()){setErr("من فضلك اكتب العنوان التفصيلي");return;}
     if(items.some(i=>!i.name?.trim())){setErr("في منتج ناقص اسمه");return;}
     if(items.some(i=>!i.price||parseFloat(i.price)<=0)){setErr("في منتج ناقص سعره");return;}
+    const _tot=calcTotal(items),_pre=parseFloat(prepaid)||0,_fin=finCompany?(parseFloat(finAmount)||0):0;
+    if(_pre<0||_fin<0){setErr("المبالغ لازم تكون موجبة");return;}
+    if(_pre+_fin>_tot){setErr("المدفوع مقدماً + مبلغ شركة التقسيط أكبر من إجمالي الأوردر");return;}
+    if(finCompany&&_fin<=0){setErr("اكتب المبلغ اللي هتدفعه شركة التقسيط");return;}
     const orderTime = today()+" "+new Date().toLocaleTimeString("ar-EG",{hour:"2-digit",minute:"2-digit"});
-    const order={id:genId(),customerName:customerName.trim(),phone:phone.trim(),governorate,address:address.trim(),notes,items,status:"pending",orderType,source,salesId:user.id,createdAt:orderTime,commission:0,commPaid:false,commSettings,_createdTs:Date.now(),lastActionAt:Date.now(),auditLog:[{by:user.name,at:now(),action:"تسجيل الطلب",details:"نوع الطلب: "+(orderType==="delivery"?"تسليم":orderType==="return"?"مرتجع":"تبديل")+" | المصدر: "+source}]};
+    const order={id:genId(),customerName:customerName.trim(),phone:phone.trim(),governorate,address:address.trim(),notes,items,status:"pending",orderType,source,salesId:user.id,prepaid:_pre,financeCompany:finCompany,financeAmount:_fin,financeRate:finCompany?(parseFloat((fcList.find(c=>c.name===finCompany)||{}).commission_pct)||0):0,createdAt:orderTime,commission:0,commPaid:false,commSettings,_createdTs:Date.now(),lastActionAt:Date.now(),auditLog:[{by:user.name,at:now(),action:"تسجيل الطلب",details:"نوع الطلب: "+(orderType==="delivery"?"تسليم":orderType==="return"?"مرتجع":"تبديل")+" | المصدر: "+source}]};
     await dbAddOrder(order);
     setNotifications(prev=>[{
       id:Date.now(),
@@ -1663,6 +1986,7 @@ function NewOrderPage({user,orders,setOrders,showToast,setPage,products,commSett
           </div>
         </Field>
         <Field label="ملاحظات"><input style={S.input} value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
+        <PaymentFields total={total} prepaid={prepaid} setPrepaid={setPrepaid} company={finCompany} setCompany={setFinCompany} amount={finAmount} setAmount={setFinAmount}/>
         <div style={{borderTop:"1px solid #f1f5f9",paddingTop:16,marginTop:4}}>
           <div style={{...S.dashCardTitle,marginBottom:12}}>📦 المنتجات</div>
           {items.map((item,i)=>(
