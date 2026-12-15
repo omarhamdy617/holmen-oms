@@ -65,6 +65,20 @@ async function sb(path, method="GET", body=null){
   return txt ? JSON.parse(txt) : [];
 }
 
+// Fetch ALL orders in pages (Supabase caps one request at 1000 rows), newest first by numeric timestamp
+async function fetchAllOrders(){
+  const PAGE=1000;
+  let all=[],offset=0;
+  while(true){
+    const rows=await sb("orders?select=*&order=_created_ts.desc,id.desc&limit="+PAGE+"&offset="+offset);
+    all=all.concat(rows);
+    if(rows.length<PAGE) break;
+    offset+=PAGE;
+    if(offset>200000) break;
+  }
+  return all;
+}
+
 // Map DB row → app order
 function dbToOrder(row, usersArr){
   return {
@@ -129,6 +143,9 @@ function orderToDb(order){
     created_at: order.createdAt||"",
     last_action_at: order.lastActionAt||0,
     _created_ts: order._createdTs||0,
+    source: order.source||"phone",
+    order_type: order.orderType||"delivery",
+    cancel_reason: order.cancelReason||"",
   };
 }
 
@@ -422,7 +439,7 @@ export default function App(){
           sb("users?select=*&order=id"),
           sb("shipping_options?select=*&order=id"),
           sb("products?select=*&order=id"),
-          sb("orders?select=*&order=created_at.desc"),
+          fetchAllOrders(),
           sb("settings?select=*"),
         ]);
         const loadedUsers = u.length > 0 ? u.map(x=>({...x,roles:x.roles||["sales"]})) : INITIAL_USERS;
@@ -461,7 +478,7 @@ export default function App(){
     if(!currentUser) return;
     const interval = setInterval(async ()=>{
       try{
-        const o = await sb("orders?select=*&order=created_at.desc");
+        const o = await fetchAllOrders();
         setUsers(prev=>{
           const newOrders = o.map(row=>dbToOrder(row,prev));
           // Detect changes and create notifications
