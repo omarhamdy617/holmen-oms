@@ -441,6 +441,10 @@ export default function App(){
   const [warehouses,setWarehouses]=useState([]);
   const [stockBal,setStockBal]=useState([]);
   const [stockMins,setStockMins]=useState([]);
+  const [returnReceipts,setReturnReceipts]=useState([]);
+  async function refreshReturns(){
+    try{setReturnReceipts(await sb("return_receipts?select=*&order=id.desc&limit=5000"));}catch(e){}
+  }
   async function refreshStock(){
     try{
       const [w,b,m]=await Promise.all([sb("warehouses?select=*&order=id"),sb("stock_balance?select=*"),sb("stock_min?select=*")]);
@@ -485,6 +489,7 @@ export default function App(){
         ]);
         setFinanceCompanies(Array.isArray(fcs)?fcs:[]);
         refreshStock();
+        refreshReturns();
         const loadedUsers = u.length > 0 ? u.map(x=>({...x,roles:x.roles||["sales"]})) : INITIAL_USERS;
         setUsers(loadedUsers);
         setShipping(s.length > 0 ? s : INITIAL_SHIPPING);
@@ -784,6 +789,7 @@ export default function App(){
         {page==="analytics"   &&hasRole(liveUser,"admin")&&<AnalyticsPage orders={orders}/> }
         {page==="quotes"    &&hasRole(liveUser,"sales")&&<QuotationPage user={liveUser} users={users} quotes={quotes} setQuotes={setQuotes} quoteSettings={quoteSettings} products={products} dbSaveSettings={dbSaveSettings} showToast={showToast}/>}
         {page==="settings"  &&hasRole(liveUser,"admin")&&<SettingsPage quoteSettings={quoteSettings} setQuoteSettings={setQuoteSettings} shipping={shipping} setShipping={setShipping} products={products} setProducts={setProducts} commSettings={commSettings} setCommSettings={setCommSettings} reminderSettings={reminderSettings} setReminderSettings={setReminderSettings} showToast={showToast} dbAddShipping={dbAddShipping} dbDeleteShipping={dbDeleteShipping} dbAddFinance={dbAddFinance} dbUpdateFinance={dbUpdateFinance} dbUpdateShipping={dbUpdateShipping} dbAddProduct={dbAddProduct} dbDeleteProduct={dbDeleteProduct} dbSaveSettings={dbSaveSettings}/>}
+        {page==="returns"&&hasRole(liveUser,"shipping")&&<ReturnsPage orders={orders} user={liveUser} showToast={showToast} receipts={returnReceipts} refreshReturns={refreshReturns}/>}
         {page==="stock"&&hasRole(liveUser,"shipping")&&<StockPage user={liveUser} products={products} orders={orders} showToast={showToast}/>}
         {page==="settlements"&&hasRole(liveUser,"admin")&&<SettlementsPage orders={orders} shipping={shipping} user={liveUser} users={users} dbUpdateOrder={dbUpdateOrder} showToast={showToast}/>}
       </main>
@@ -818,6 +824,7 @@ function Sidebar({user,page,setPage,onLogout,alerts=[],isOpen,onClose,onBell,unr
     {id:"dashboard", label:"لوحة التحكم",      icon:"📊",check:"admin"},
     {id:"users",     label:"المستخدمين",        icon:"👥",check:"admin"},
     {id:"customers", label:"العملاء",            icon:"👥",check:"any"},
+    {id:"returns",label:"المرتجعات",icon:"↩️",check:"shipping"},
     {id:"stock",label:"المخزن",icon:"📦",check:"shipping"},
     {id:"settlements",label:"التسويات",icon:"🏦",check:"admin"},
     {id:"quotes",    label:"عروض الأسعار",      icon:"🧾",check:"sales"},
@@ -1245,6 +1252,93 @@ function StockPage({user,products,orders,showToast}){
               <div style={{fontSize:11,color:"#94a3b8"}}>{new Date(h.created_at).toLocaleString("ar-EG")} — {h.created_by}{h.note?" — "+h.note:""}</div></div>
             <b style={{color:h.qty<0?"#dc2626":"#15803d",direction:"ltr"}}>{h.qty>0?"+":""}{parseFloat(h.qty)}</b></div>)}
         </div>}
+      </div>}
+    </div>
+  );
+}
+
+// ─── RETURNS (receive rejected orders back) ─────────────────────────────────
+function ReturnsPage({orders,user,showToast,receipts,refreshReturns}){
+  const {warehouses,refresh}=useContext(StockContext);
+  const [tab,setTab]=useState("pending");
+  const [open,setOpen]=useState(null);
+  const [form,setForm]=useState({});   // {product:{good,damaged}}
+  const [wh,setWh]=useState(1);
+  const [note,setNote]=useState("");
+  const [busy,setBusy]=useState(false);
+  const done=new Set(receipts.map(r=>r.order_id));
+  const pending=orders.filter(o=>o.status==="rejected"&&(o.closedTs||0)>0&&!done.has(o.id)).sort((a,b)=>(a.closedTs||0)-(b.closedTs||0));
+  const grouped={};
+  receipts.forEach(r=>{(grouped[r.order_id]=grouped[r.order_id]||[]).push(r);});
+  const doneIds=Object.keys(grouped);
+  const orderOf=id=>orders.find(o=>o.id===id);
+  const ageDays=o=>Math.floor((Date.now()-(o.closedTs||Date.now()))/86400000);
+
+  function start(o){
+    const f={};
+    (o.items||[]).forEach(i=>{const n=(i.name||"").trim();if(n)f[n]={good:String((f[n]?parseInt(f[n].good):0)+(parseInt(i.qty)||1)),damaged:"0"};});
+    setForm(f);setWh(o.warehouseId||1);setNote("");setOpen(o.id);
+  }
+  function expected(o,n){return (o.items||[]).filter(i=>(i.name||"").trim()===n).reduce((s,i)=>s+(parseInt(i.qty)||1),0);}
+  async function submit(o){
+    const items=Object.keys(form).map(n=>({product:n,good:parseFloat(form[n].good)||0,damaged:parseFloat(form[n].damaged)||0}));
+    for(const it of items){
+      const ex=expected(o,it.product);
+      if(it.good<0||it.damaged<0||it.good+it.damaged>ex){showToast("كميات "+it.product+" غلط (المباع "+ex+")","error");return;}
+    }
+    const missing=items.reduce((s,it)=>s+expected(o,it.product)-it.good-it.damaged,0);
+    if(!window.confirm("تأكيد استلام المرتجع؟"+(missing>0?"\n⚠️ في "+missing+" قطعة ناقصة (ماتستلمتش) — هتتسجّل كفرق.":"")+"\nالعملية ماتتلغيش."))return;
+    setBusy(true);
+    try{
+      await sb("rpc/receive_return","POST",{p_order:o.id,p_wh:wh,p_items:items,p_by:user.name,p_note:note});
+      showToast("تم استلام المرتجع ✅");setOpen(null);await refreshReturns();await refresh();
+    }catch(e){showToast("خطأ: "+e.message,"error");}
+    setBusy(false);
+  }
+  return(
+    <div style={S.pageWrap}>
+      <div style={S.pageHeader}><h1 style={S.pageTitle}>↩️ المرتجعات</h1>
+        <div style={{fontSize:12,color:"#64748b"}}>السليم بيرجع للمخزن اللي تختاره (لو المنتج كان اتخصم وقت الشحن). التالف بيتسجّل بس ومابيرجعش للرصيد. الأوردرات القديمة قبل التفعيل مش بتظهر هنا.</div>
+      </div>
+      <div style={{display:"flex",gap:8,marginBottom:14}}>
+        <button style={{...S.tabBtn,...(tab==="pending"?S.tabBtnActive:{})}} onClick={()=>setTab("pending")}>بانتظار الاستلام ({pending.length})</button>
+        <button style={{...S.tabBtn,...(tab==="done"?S.tabBtnActive:{})}} onClick={()=>setTab("done")}>تم الاستلام ({doneIds.length})</button>
+      </div>
+      {tab==="pending"&&<>
+        {pending.length===0&&<div style={{...S.dashCard,color:"#94a3b8",textAlign:"center"}}>مفيش مرتجعات مستنية استلام</div>}
+        {pending.map(o=>{const age=ageDays(o);return(
+          <div key={o.id} style={{...S.dashCard,marginBottom:10}}>
+            <div style={{display:"flex",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
+              <div><b>{o.id}</b> — {o.customerName}
+                <div style={{fontSize:12,color:"#64748b"}}>مع: {o.shippingCompany||"—"} • السبب: {o.rejectReason||"—"} • من {age} يوم{age>=3?" ⚠️":""}</div>
+                <div style={{fontSize:12,color:"#64748b"}}>{(o.items||[]).map(i=>i.name+" ×"+i.qty).join("، ")}</div></div>
+              {open!==o.id&&<button style={{...S.btn,width:"auto",padding:"8px 16px"}} onClick={()=>start(o)}>استلام المرتجع</button>}
+            </div>
+            {open===o.id&&<div style={{marginTop:12,borderTop:"1px solid #f1f5f9",paddingTop:12}}>
+              {Object.keys(form).map(n=>(
+                <div key={n} style={{display:"grid",gridTemplateColumns:"1fr 90px 90px",gap:8,alignItems:"center",marginBottom:6}}>
+                  <div style={{fontSize:13}}>{n} <span style={{color:"#94a3b8"}}>(المباع {expected(o,n)})</span></div>
+                  <div><div style={S.subLabel}>سليم</div><input style={S.input} type="number" min="0" value={form[n].good} onChange={e=>setForm({...form,[n]:{...form[n],good:e.target.value}})}/></div>
+                  <div><div style={S.subLabel}>تالف</div><input style={S.input} type="number" min="0" value={form[n].damaged} onChange={e=>setForm({...form,[n]:{...form[n],damaged:e.target.value}})}/></div>
+                </div>))}
+              <div style={S.formGrid}>
+                <div><div style={S.subLabel}>يتسلّم في مخزن</div><select style={S.input} value={wh} onChange={e=>setWh(parseInt(e.target.value))}>{warehouses.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
+                <div><div style={S.subLabel}>ملاحظة</div><input style={S.input} value={note} onChange={e=>setNote(e.target.value)}/></div>
+              </div>
+              <div style={{display:"flex",gap:8,marginTop:10}}>
+                <button style={{...S.btn,width:"auto",padding:"10px 20px"}} disabled={busy} onClick={()=>submit(o)}>تأكيد الاستلام</button>
+                <button style={{...S.iconBtn}} onClick={()=>setOpen(null)}>إلغاء</button>
+              </div>
+            </div>}
+          </div>);})}
+      </>}
+      {tab==="done"&&<div style={S.dashCard}>
+        {doneIds.length===0&&<div style={{color:"#94a3b8"}}>لا يوجد</div>}
+        {doneIds.map(id=>{const rs=grouped[id],o=orderOf(id);return(
+          <div key={id} style={{padding:"8px 0",borderBottom:"1px solid #f1f5f9",fontSize:13}}>
+            <b>{id}</b>{o?" — "+o.customerName:""} • {new Date(rs[0].created_at).toLocaleString("ar-EG")} • {rs[0].created_by}
+            {rs.map(r=><div key={r.id} style={{fontSize:12,color:"#64748b"}}>{r.product}: سليم {parseFloat(r.qty_good)} • تالف {parseFloat(r.qty_damaged)}{parseFloat(r.qty_expected)-parseFloat(r.qty_good)-parseFloat(r.qty_damaged)>0?" • ⚠️ ناقص "+(parseFloat(r.qty_expected)-parseFloat(r.qty_good)-parseFloat(r.qty_damaged)):""}</div>)}
+          </div>);})}
       </div>}
     </div>
   );
