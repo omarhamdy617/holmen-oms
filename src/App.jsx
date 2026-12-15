@@ -79,6 +79,20 @@ async function fetchAllOrders(){
   return all;
 }
 
+// Light sync: newest N orders only (full refresh happens less often)
+const RECENT_ORDERS_LIMIT=300;
+async function fetchRecentOrders(){
+  return sb("orders?select=*&order=_created_ts.desc,id.desc&limit="+RECENT_ORDERS_LIMIT);
+}
+// Merge the recent window into the current list: replace/add what came back, drop window orders deleted elsewhere, keep older ones untouched
+function mergeRecentOrders(prevOrders,recent,windowIsEverything){
+  if(windowIsEverything) return recent;
+  const ids=new Set(recent.map(o=>o.id));
+  const oldestTs=recent.reduce((m,o)=>Math.min(m,o._createdTs||0),Infinity);
+  const kept=prevOrders.filter(o=>!ids.has(o.id)&&(o._createdTs||0)<oldestTs);
+  return [...recent,...kept].sort((a,b)=>(b._createdTs||0)-(a._createdTs||0));
+}
+
 // Map DB row → app order
 function dbToOrder(row, usersArr){
   return {
@@ -476,13 +490,17 @@ export default function App(){
   // ── Auto-sync every 10 seconds — sync across devices + notifications
   useEffect(()=>{
     if(!currentUser) return;
+    let tick=0;
     const interval = setInterval(async ()=>{
       try{
-        const o = await fetchAllOrders();
+        tick++;
+        const fullRefresh = tick%30===0; // full pull every ~5 minutes, light pull every 10s
+        const o = fullRefresh ? await fetchAllOrders() : await fetchRecentOrders();
         setUsers(prev=>{
-          const newOrders = o.map(row=>dbToOrder(row,prev));
+          const mapped = o.map(row=>dbToOrder(row,prev));
           // Detect changes and create notifications
           setOrders(prevOrders=>{
+            const newOrders = fullRefresh ? mapped : mergeRecentOrders(prevOrders,mapped,o.length<RECENT_ORDERS_LIMIT);
             const newNotifs=[];
             newOrders.forEach(newO=>{
               const oldO=prevOrders.find(x=>x.id===newO.id);
